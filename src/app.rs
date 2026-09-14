@@ -9,7 +9,7 @@ use iced::{
 };
 use tokio::sync::mpsc;
 
-use crate::Element;
+use crate::Widget;
 use crate::config::{Action, Config, KeyPress, Layout, Screen};
 use crate::home::{self, Home, HomeMessage, WishThumbnailTask, shared};
 use crate::player::{Comment, Manager as Player, ManagerMessage as PlayerMessage, Playlist};
@@ -2703,21 +2703,22 @@ impl App {
         }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    pub fn view(&self) -> impl Widget<Message> {
         let theme = self.theme_ref();
-        let content: Element<'_, Message> = match self.screen {
+        let content = match self.screen {
             Screen::Home => self
                 .home
                 .view(theme, self.now, self.config.general.show_dirs)
-                .map(Message::Home),
+                .map(Message::Home)
+                .boxed(),
             Screen::Player => {
                 let player = self.player.as_ref().unwrap();
 
-                player.view(theme, self.now).map(Message::Player)
+                player.view(theme, self.now).map(Message::Player).boxed()
             }
             Screen::Settings => {
                 let settings = self.settings.as_ref().unwrap();
-                settings.view().map(Message::Settings)
+                settings.view().map(Message::Settings).boxed()
             }
         };
 
@@ -2733,7 +2734,6 @@ impl App {
                 close_font: icons::FONT,
             },
         )
-        .into()
     }
 
     pub fn theme_ref(&self) -> &Theme {

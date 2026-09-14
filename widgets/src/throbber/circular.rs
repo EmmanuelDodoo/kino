@@ -2,13 +2,14 @@
 use iced::advanced::layout;
 use iced::advanced::renderer;
 use iced::advanced::widget::tree::{self, Tree};
-use iced::advanced::{self, Layout, Shell, Widget};
+use iced::advanced::widget::{Meta, Widget};
+use iced::advanced::{self, Layout, Shell};
 use iced::animation::{Animation, Easing};
 use iced::mouse;
 use iced::time::Instant;
 use iced::widget::canvas::{self, path::Arc};
 use iced::window;
-use iced::{Background, Color, Element, Event, Length, Radians, Rectangle, Renderer, Size, Vector};
+use iced::{Background, Color, Event, Length, Radians, Rectangle, Renderer, Size, Vector};
 
 use std::time::Duration;
 
@@ -187,6 +188,8 @@ impl State {
     }
 }
 
+impl<Theme: Catalog> Meta for Circular<'_, Theme> {}
+
 impl<'a, Message, Theme> Widget<Message, Theme, Renderer> for Circular<'a, Theme>
 where
     Message: Clone,
@@ -211,20 +214,15 @@ where
         }
     }
 
-    fn layout(
-        &mut self,
-        _tree: &mut Tree,
-        _renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        layout::atomic(limits, self.radius, self.radius)
+    fn layout(&mut self, tree: &mut Tree, _renderer: &Renderer, limits: &layout::Limits) {
+        tree.size = layout::atomic(limits, self.radius, self.radius)
     }
 
     fn update(
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        _layout: Layout<'_>,
+        _layout: Layout,
         _cursor: mouse::Cursor,
         _renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
@@ -245,7 +243,7 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         _style: &renderer::Style,
-        layout: Layout<'_>,
+        layout: Layout,
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
@@ -297,16 +295,6 @@ where
 
             renderer.draw_geometry(geometry);
         });
-    }
-}
-
-impl<'a, Message, Theme> From<Circular<'a, Theme>> for Element<'a, Message, Theme, Renderer>
-where
-    Message: Clone + 'a,
-    Theme: Catalog + 'a,
-{
-    fn from(circular: Circular<'a, Theme>) -> Self {
-        Self::new(circular)
     }
 }
 

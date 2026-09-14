@@ -150,7 +150,9 @@ pub fn icon<'a, Theme: 'a + text::Catalog>(unicode: char) -> Text<'a, Theme> {
 }
 
 /// Returns a text button
-pub fn text_button<'a, Message>(unicode: char) -> Button<'a, Message, crate::Theme> {
+pub fn text_button<'a, Message>(
+    unicode: char,
+) -> Button<'a, Message, Text<'a, crate::Theme>, crate::Theme> {
     use crate::theme::styles;
     use iced::widget::button;
 
@@ -160,7 +162,7 @@ pub fn text_button<'a, Message>(unicode: char) -> Button<'a, Message, crate::The
 pub fn sized_button<'a, Message>(
     unicode: char,
     size: impl Into<iced::Pixels>,
-) -> Button<'a, Message, crate::Theme> {
+) -> Button<'a, Message, Text<'a, crate::Theme>, crate::Theme> {
     use crate::theme::styles;
     use iced::widget::button;
 

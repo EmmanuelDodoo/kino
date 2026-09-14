@@ -1,17 +1,17 @@
 use super::{HomeMessage, PageKind, shared::*};
-use crate::Element;
-use crate::utils::Scroll;
+use crate::Widget;
+use crate::utils::{Scroll, scroll_to};
 use iced::{
     Padding, Task,
     time::Instant,
-    widget::{self, container, grid, operation, scrollable},
+    widget::{self, container, grid, scrollable},
 };
 use registry::models::CollectionId;
 
 #[derive(Debug, Clone, Copy)]
 pub enum CollectionsMessage {
     Details(CollectionId),
-    Scroll(scrollable::Viewport),
+    Scroll(scrollable::Scroll),
 }
 
 #[derive(Debug, Clone)]
@@ -22,7 +22,7 @@ pub struct Collections {
 impl Collections {
     pub fn boot() -> (Self, Task<CollectionsMessage>) {
         let (new, id) = Self::new();
-        let scroll = operation::scroll_to(id, scrollable::AbsoluteOffset::<f32>::default());
+        let scroll = scroll_to(id, scrollable::AbsoluteOffset::<f32>::default());
 
         (new, scroll)
     }
@@ -40,8 +40,8 @@ impl Collections {
                 let msg = HomeMessage::Goto(PageKind::Collection(key));
                 Some(msg)
             }
-            CollectionsMessage::Scroll(viewport) => {
-                self.scroll.offset = viewport.absolute_offset();
+            CollectionsMessage::Scroll(scroll) => {
+                self.scroll.offset = scroll.destination().absolute_offset();
                 None
             }
         }
@@ -51,19 +51,19 @@ impl Collections {
         &self,
         thumbnails: impl Iterator<Item = &'a CollectionThumbnail>,
         now: Instant,
-    ) -> Element<'a, CollectionsMessage> {
+    ) -> impl Widget<CollectionsMessage> + 'a {
         self.grid(thumbnails, now)
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {
-        operation::scroll_to(self.scroll.id.clone(), self.scroll.offset)
+        scroll_to(self.scroll.id.clone(), self.scroll.offset)
     }
 
     fn grid<'a>(
         &self,
         thumbnails: impl Iterator<Item = &'a CollectionThumbnail>,
         now: Instant,
-    ) -> Element<'a, CollectionsMessage> {
+    ) -> impl Widget<CollectionsMessage> + 'a {
         let content = thumbnails.map(|thumbnail| thumbnail.view(CollectionsMessage::Details, now));
 
         let content = grid(content)
@@ -81,6 +81,6 @@ impl Collections {
         )
         .padding(Padding::new(10.0).bottom(0));
 
-        content.into()
+        content
     }
 }

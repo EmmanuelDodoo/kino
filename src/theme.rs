@@ -253,6 +253,32 @@ impl Theme {
             Self::DEFAULTS.to_vec()
         }
     }
+
+    pub fn highlight(code: iced::Code, theme: &Self) -> iced::advanced::text::highlighter::Style {
+        use iced::Code;
+        let schema = theme.schema();
+
+        let color = match code {
+            Code::Keyword => Some(schema.primary.weak.color),
+            Code::Type | Code::Path | Code::Function => Some(schema.warning.base.color),
+
+            Code::Variable => Some(schema.success.strong.color),
+            Code::Constant => Some(schema.neutral.base.text),
+            Code::String => Some(schema.success.base.color),
+            Code::Support => Some(schema.accent.weak.color),
+
+            Code::Punctuation => Some(schema.secondary.base.color),
+            Code::Comment => Some(schema.secondary.base.color),
+
+            Code::Invalid => Some(schema.danger.base.color),
+            Code::Other => None,
+        };
+
+        iced::advanced::text::highlighter::Style {
+            color,
+            style: (code == Code::Comment).then_some(iced::font::Style::Italic),
+        }
+    }
 }
 
 impl theme::Base for Theme {

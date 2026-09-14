@@ -1,11 +1,11 @@
 use super::movie::MovieItem;
 use super::{HomeMessage, Layout, PageKind, ViewMessage};
-use crate::Element;
-use crate::utils::Scroll;
+use crate::utils::{Scroll, scroll_to};
+use crate::{Element, Widget};
 use iced::{
     Length, Padding, Task,
     time::Instant,
-    widget::{self, column, container, grid, operation, scrollable},
+    widget::{self, column, container, grid, scrollable},
 };
 use registry::models::{ItemId, MovieId};
 
@@ -16,7 +16,7 @@ pub enum MoviesMessage {
     Play(MovieId),
     Add(MovieId),
     Details(MovieId),
-    Scroll(scrollable::Viewport),
+    Scroll(scrollable::Scroll),
 }
 
 #[derive(Debug, Clone)]
@@ -27,7 +27,7 @@ pub struct Movies {
 impl Movies {
     pub fn boot() -> (Self, Task<MoviesMessage>) {
         let (new, id) = Self::new();
-        let scroll = operation::scroll_to(id, scrollable::AbsoluteOffset::<f32>::default());
+        let scroll = scroll_to(id, scrollable::AbsoluteOffset::<f32>::default());
 
         (new, scroll)
     }
@@ -59,8 +59,8 @@ impl Movies {
                 let msg = HomeMessage::OpenView(ViewMessage::Add(ItemId::Movie(id)));
                 Some(msg)
             }
-            MoviesMessage::Scroll(viewport) => {
-                self.scroll.offset = viewport.absolute_offset();
+            MoviesMessage::Scroll(scroll) => {
+                self.scroll.offset = scroll.destination().absolute_offset();
                 None
             }
         }
@@ -93,7 +93,7 @@ impl Movies {
             .id(self.scroll.id.clone())
             .on_scroll(MoviesMessage::Scroll);
 
-        content.into()
+        content.boxed()
     }
 
     fn list<'a>(
@@ -122,7 +122,7 @@ impl Movies {
             .id(self.scroll.id.clone())
             .on_scroll(MoviesMessage::Scroll);
 
-        content.into()
+        content.boxed()
     }
 
     fn compact<'a>(
@@ -151,7 +151,7 @@ impl Movies {
             .id(self.scroll.id.clone())
             .on_scroll(MoviesMessage::Scroll);
 
-        content.into()
+        content.boxed()
     }
 
     pub fn view<'a>(
@@ -168,6 +168,6 @@ impl Movies {
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {
-        operation::scroll_to(self.scroll.id.clone(), self.scroll.offset)
+        scroll_to(self.scroll.id.clone(), self.scroll.offset)
     }
 }

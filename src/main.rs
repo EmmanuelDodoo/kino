@@ -21,6 +21,33 @@ use utils::typo::*;
 
 pub type Element<'a, Message> = iced::Element<'a, Message, Theme, iced::Renderer>;
 
+/// Alias for [`iced::Widget`] using project's [`Theme`].
+pub trait Widget<Message>: iced::widget::Widget<Message, Theme, iced::Renderer> {
+    fn map<F, B>(self, f: F) -> iced::advanced::widget::Map<Self, F, Message>
+    where
+        Self: Sized,
+        F: Fn(Message) -> B,
+    {
+        iced::widget::Widget::map(self, f)
+    }
+
+    fn boxed<'a>(self) -> Element<'a, Message>
+    where
+        Self: Sized + 'a,
+    {
+        iced::widget::Widget::boxed(self)
+    }
+
+    fn explain(self, color: impl Into<iced::Color>) -> impl Widget<Message>
+    where
+        Self: Sized,
+    {
+        iced::widget::Widget::explain(self, color)
+    }
+}
+
+impl<T, Message> Widget<Message> for T where T: iced::widget::Widget<Message, Theme, iced::Renderer> {}
+
 // fn test_main() -> iced::Result {
 #[rustfmt::skip]
 fn main() -> iced::Result {
@@ -72,7 +99,7 @@ fn main() -> iced::Result {
     //     .theme(Playground::theme)
 
         .settings(iced::Settings {
-            default_font: regular_font(),
+            font: regular_font(),
             fonts,
             ..Default::default()
 

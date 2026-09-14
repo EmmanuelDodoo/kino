@@ -8,7 +8,7 @@ use iced::{
     time::Instant,
     widget::{
         self, button, center, checkbox, column, container, image, mouse_area, operation, pick_list,
-        row, rule, scrollable, slider, space, stack, text, text_editor, text_input, tooltip as tp,
+        popover, row, rule, scrollable, slider, space, stack, text, text_editor, text_input,
         transition,
     },
     window,
@@ -20,7 +20,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
 };
-use widgets::{font_selection, marquee, menu, throbber};
+use widgets::{font_selection, marquee, throbber};
 
 pub mod comment;
 pub mod playlist;
@@ -43,7 +43,7 @@ use registry::models::{
 };
 use typo::*;
 
-use crate::Element;
+use crate::{Element, Widget};
 const LIST_PADDING: [f32; 2] = [5.0, 10.0];
 
 #[derive(Debug)]
@@ -264,7 +264,7 @@ pub enum SubtitleConfig {
     SubColor(String),
     SubBackground(String),
     SubFont(iced::font::Family),
-    SelectFile,
+    SelectFile(PathBuf),
     Selected(Option<PathBuf>),
     ClearSelected,
     CurrentText(Subtitle),
@@ -498,8 +498,8 @@ pub enum ManagerMessage {
     Error(String),
     CommentMessage(CommentMessage),
     ClearIndicator,
-    SpeedToggle(bool),
     ModalToggled(bool),
+    SpeedPopover,
     None,
 }
 
@@ -515,6 +515,8 @@ pub struct Manager {
 
     preferred_sub: Option<String>,
 
+    speed_popover: bool,
+
     maximised: bool,
     is_fullscreen: bool,
     state: State,
@@ -522,8 +524,6 @@ pub struct Manager {
 
     modal: ModalState,
     panel: Option<Panel>,
-
-    speed_toggle: bool,
 }
 
 impl Manager {
@@ -583,7 +583,7 @@ impl Manager {
             next: AutoState::Idle,
             modal: ModalState::none(),
             panel: None,
-            speed_toggle: false,
+            speed_popover: false,
         }
     }
 
@@ -1155,9 +1155,10 @@ impl Manager {
                         }
                     },
                     ConfigMessage::Subtitle(ssg) => match ssg {
-                        SubtitleConfig::SelectFile => Task::perform(
+                        SubtitleConfig::SelectFile(path) => Task::perform(
                             rfd::AsyncFileDialog::new()
                                 .add_filter("subtitle", devutils::scan::SUB_EXT)
+                                .set_directory(path.parent().unwrap_or(path.as_path()))
                                 .pick_file(),
                             |handle| {
                                 ManagerMessage::Config(ConfigMessage::Subtitle(
@@ -1526,8 +1527,8 @@ impl Manager {
                 self.indicator.take();
                 Task::none()
             }
-            ManagerMessage::SpeedToggle(toggle) => {
-                self.speed_toggle = toggle;
+            ManagerMessage::SpeedPopover => {
+                self.speed_popover = !self.speed_popover;
                 Task::none()
             }
         }
@@ -1537,16 +1538,17 @@ impl Manager {
         window::resize_events().map(ManagerMessage::Resize)
     }
 
-    fn top(&self) -> Element<'_, ManagerMessage> {
-        let title: Element<'_, ManagerMessage> = match &self.state {
+    fn top(&self) -> impl Widget<ManagerMessage> {
+        let title = match &self.state {
             State::Ready { player, .. } => {
-                let title = marquee(&player.item.name).size(H4).font(medium_font());
+                let title = sized_medium(&player.item.name, H4)
+                    .align_x(iced::alignment::Horizontal::Center);
 
                 container(title)
                     .style(theme::container::text)
                     .center_x(Length::FillPortion(12))
                     .center_y(36)
-                    .into()
+                    .boxed()
             }
             State::Loading | State::Idle => empty(),
         };
@@ -1570,34 +1572,27 @@ impl Manager {
                 .on_press(ManagerMessage::PreviousScreen)
                 .style(theme::button::text_slate),
             "Exit Player",
-            tp::Position::Bottom,
         ))
         .align_x(Horizontal::Left)
         .align_y(Vertical::Center)
         .width(Self::WIDTH);
 
-        let content = row!(
-            back,
-            space::horizontal(),
-            title,
-            space::horizontal(),
-            options
-        )
-        .spacing(5.0)
-        .width(Length::Fill)
-        .align_y(Vertical::Center);
+        let content = row!(back, title, options)
+            .spacing(5.0)
+            .width(Length::Fill)
+            .align_y(Vertical::Center);
 
         let content: Element<'_, ManagerMessage> = if self.show_controls || self.is_eos() {
-            content.into()
+            content.boxed()
         } else {
-            space::horizontal().height(35).into()
+            space::horizontal().height(35).boxed()
         };
 
         let content = mouse_area(content)
             .on_exit(ManagerMessage::CursorExit)
             .on_enter(ManagerMessage::CursorEnter);
 
-        content.into()
+        content
     }
 
     fn timeline(&self) -> Element<'_, ManagerMessage> {
@@ -1635,9 +1630,9 @@ impl Manager {
                     .spacing(20.0)
                     .align_y(Vertical::Center)
                     .width(Length::Fill)
-                    .into()
+                    .boxed()
             }
-            _ => space::horizontal().into(),
+            _ => space::horizontal().boxed(),
         }
     }
 
@@ -1645,9 +1640,8 @@ impl Manager {
         matches!(&self.state, State::Ready { .. }).then_some(message)
     }
 
-    fn media_controls(&self) -> Element<'_, ManagerMessage> {
+    fn media_controls(&self) -> impl Widget<ManagerMessage> {
         let icon_size = if self.is_fullscreen { H4 } else { H5 };
-        let tp = tp::Position::Top;
 
         let volume = {
             let volume = slider(
@@ -1665,53 +1659,57 @@ impl Manager {
 
             let volume_text = format!("{:.0}", self.settings.volume * 100.0);
 
-            tooltip(volume, volume_text, tp)
+            tooltip(volume, volume_text)
         };
 
         let speed = {
-            let current = self.settings.speed;
-            let overlay = move |speed: f64| {
-                let style = if current == speed {
-                    theme::button::text_primary
-                } else {
-                    theme::button::text
-                };
+            let curr_speed = self.settings.speed;
 
-                button(mono_bold(format!("{speed:.2}✕")))
-                    .padding(0)
-                    .on_press(ManagerMessage::SetSpeed(speed))
-                    .style(style)
-                    .into()
-            };
-
-            let opts = [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.]
-                .into_iter()
-                .map(overlay);
-
-            let opts = column(opts).spacing(4).align_x(Horizontal::Right);
-
-            let opts = container(opts).padding([5, 8]).style(|theme| {
-                let default = theme::container::bb(theme);
-                let background = default.background.map(|bg| bg.scale_alpha(0.9));
-
-                container::Style {
-                    background,
-                    ..default
-                }
-            });
-
-            let current = container(
+            let current = button(
                 mono_bold(format!("{:.2}✕", self.settings.speed)).size(icon_size / (typo::RATIO)),
             )
-            .style(theme::container::text);
+            .padding(0)
+            .on_press(ManagerMessage::SpeedPopover)
+            .style(theme::button::text_slate);
 
-            let speed = menu(current, opts)
-                .toggle(self.speed_toggle)
-                .top()
-                .auto_close(true)
-                .on_toggle(ManagerMessage::SpeedToggle);
+            let speed = popover(
+                current,
+                self.speed_popover.then(|| {
+                    let overlay = |speed: f64| {
+                        let style = if curr_speed == speed {
+                            theme::button::text_primary
+                        } else {
+                            theme::button::text
+                        };
 
-            tooltip(speed, "Playback speed", tp::Position::Bottom)
+                        button(mono_bold(format!("{speed:.2}✕")))
+                            .padding(0)
+                            .on_press(ManagerMessage::SetSpeed(speed))
+                            .style(style)
+                            .boxed()
+                    };
+
+                    let opts = [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.]
+                        .into_iter()
+                        .map(overlay);
+
+                    let opts = column(opts).spacing(4).align_x(Horizontal::Right);
+
+                    container(opts).padding([5, 8]).style(|theme| {
+                        let default = theme::container::bb(theme);
+                        let background = default.background.map(|bg| bg.scale_alpha(0.9));
+
+                        container::Style {
+                            background,
+                            ..default
+                        }
+                    })
+                }),
+            )
+            .on_close(ManagerMessage::SpeedPopover)
+            .position(popover::Position::Top);
+
+            tooltip(speed, "Playback speed")
         };
 
         let subtitles = {
@@ -1721,7 +1719,6 @@ impl Manager {
                         .on_press(ManagerMessage::ToggleSubtitles)
                         .style(theme::button::text_slate),
                     "Subtitles off",
-                    tp,
                 )
             } else {
                 tooltip(
@@ -1729,7 +1726,6 @@ impl Manager {
                         .on_press(ManagerMessage::ToggleSubtitles)
                         .style(theme::button::text_slate),
                     "Subtitles on",
-                    tp,
                 )
             }
         };
@@ -1741,7 +1737,6 @@ impl Manager {
                         .on_press(ManagerMessage::ToggleMute)
                         .style(theme::button::text_slate),
                     "Unmute",
-                    tp,
                 )
             } else {
                 tooltip(
@@ -1749,7 +1744,6 @@ impl Manager {
                         .on_press(ManagerMessage::ToggleMute)
                         .style(theme::button::text_slate),
                     "Mute",
-                    tp,
                 )
             }
         };
@@ -1769,12 +1763,12 @@ impl Manager {
             let play: Element<'_, ManagerMessage> = match &self.state {
                 State::Idle => sized_button(icons::PLAY, size)
                     .style(theme::button::text_slate)
-                    .into(),
+                    .boxed(),
                 State::Loading => container(throbber::circular().bar_height(3.0))
                     .style(theme::container::text)
                     .width(size)
                     .height(size)
-                    .into(),
+                    .boxed(),
                 State::Ready { player, .. } => {
                     let (icon, message) = if player.video.eos() {
                         (icons::REPLAY, ManagerMessage::TogglePlay)
@@ -1787,7 +1781,7 @@ impl Manager {
                     sized_button(icon, size)
                         .on_press(message)
                         .style(theme::button::text_slate)
-                        .into()
+                        .boxed()
                 }
             };
 
@@ -1797,12 +1791,11 @@ impl Manager {
                         .style(theme::button::text_slate)
                         .on_press(ManagerMessage::PlayPrevious),
                     &previous.name,
-                    tp,
                 )
-                .into(),
+                .boxed(),
                 None => sized_button(icons::PREVIOUS_VIDEO, size)
                     .style(theme::button::text_slate)
-                    .into(),
+                    .boxed(),
             };
 
             let next: Element<'_, ManagerMessage> = match self.playlist.next_peek() {
@@ -1811,12 +1804,11 @@ impl Manager {
                         .style(theme::button::text_slate)
                         .on_press(ManagerMessage::PlayNext),
                     &next.name,
-                    tp,
                 )
-                .into(),
+                .boxed(),
                 None => sized_button(icons::NEXT_VIDEO, size)
                     .style(theme::button::text_slate)
-                    .into(),
+                    .boxed(),
             };
 
             let seek_amt = self.settings.seek_change_amt.trunc() as i16;
@@ -1829,7 +1821,6 @@ impl Manager {
                     seek_amt,
                     if seek_amt.abs() > 1 { "s" } else { "" }
                 ),
-                tp,
             );
 
             let sf = tooltip(
@@ -1841,7 +1832,6 @@ impl Manager {
                     seek_amt,
                     if seek_amt.abs() > 1 { "s" } else { "" }
                 ),
-                tp,
             );
 
             row!(previous, sb, play, sf, next,)
@@ -1855,7 +1845,6 @@ impl Manager {
                     .style(theme::button::text_slate)
                     .on_press(ManagerMessage::ToggleFullscreen),
                 "Exit Fullscreen",
-                tp,
             )
         } else {
             tooltip(
@@ -1863,7 +1852,6 @@ impl Manager {
                     .style(theme::button::text_slate)
                     .on_press(ManagerMessage::ToggleFullscreen),
                 "Enter Fullscreen",
-                tp,
             )
         };
 
@@ -1874,14 +1862,12 @@ impl Manager {
                         .style(theme::button::text_slate)
                         .on_press_maybe(self.is_ready(ManagerMessage::AddCollection)),
                     "Add to collection",
-                    tp
                 ),
                 tooltip(
                     sized_button(icons::COMMENT, icon_size)
                         .style(theme::button::text_slate)
                         .on_press_maybe(self.is_ready(ManagerMessage::Comment)),
                     "Comments",
-                    tp
                 ),
                 tooltip(
                     sized_button(icons::PLAYLIST, icon_size)
@@ -1890,7 +1876,6 @@ impl Manager {
                             self.is_ready(ManagerMessage::Playlist(PlaylistMessage::Toggle))
                         ),
                     "Playlist",
-                    tp
                 ),
                 full
             )
@@ -1916,10 +1901,10 @@ impl Manager {
             .width(Length::Fill);
 
         let content: Element<'_, ManagerMessage> =
-            if self.show_controls || self.is_eos() || self.speed_toggle {
-                content.into()
+            if self.show_controls || self.is_eos() || self.speed_popover {
+                content.boxed()
             } else {
-                space::horizontal().height(75).into()
+                space::horizontal().height(75).boxed()
             };
 
         let content = mouse_area(content)
@@ -1928,7 +1913,7 @@ impl Manager {
 
         let content = column!(self.subtitle_draw(), content).align_x(Horizontal::Center);
 
-        content.into()
+        content
     }
 
     fn video_elem(&self) -> Element<'_, ManagerMessage> {
@@ -1956,10 +1941,10 @@ impl Manager {
                 .width(iced::Length::Fill)
                 .height(iced::Length::Fill);
 
-                video.into()
+                video.boxed()
             }
-            State::Loading => center(throbber::circular().radius(60.0).bar_height(5.0)).into(),
-            State::Idle => center("No video loaded").into(),
+            State::Loading => center(throbber::circular().radius(60.0).bar_height(5.0)).boxed(),
+            State::Idle => center("No video loaded").boxed(),
         }
     }
 
@@ -1985,7 +1970,7 @@ impl Manager {
 
         let content = column!(content, space::vertical().height(8));
 
-        content.into()
+        content.boxed()
     }
 
     pub fn indicator(&self, now: Instant) -> Element<'_, ManagerMessage> {
@@ -2002,6 +1987,7 @@ impl Manager {
                 color: default
                     .color
                     .map(|color| iced::Color::from_rgba(color.r, color.g, color.b, alpha)),
+                selection: None,
             }
         };
 
@@ -2022,7 +2008,7 @@ impl Manager {
                 row!(icon, amt, space::horizontal())
                     .padding(padding)
                     .align_y(Vertical::Center)
-                    .into()
+                    .boxed()
             }
             IndicatorKind::SeekFront(amt) => {
                 let amt = sized_medium(format!("+{amt}"), H6).style(color);
@@ -2030,7 +2016,7 @@ impl Manager {
                 row!(space::horizontal(), amt, icon)
                     .padding(padding)
                     .align_y(Vertical::Center)
-                    .into()
+                    .boxed()
             }
             _ => {
                 let content = container(icon).padding(padding).style(move |theme| {
@@ -2047,7 +2033,7 @@ impl Manager {
                     }
                 });
 
-                row!(space::horizontal(), content, space::horizontal()).into()
+                row!(space::horizontal(), content, space::horizontal()).boxed()
             }
         }
     }
@@ -2081,8 +2067,12 @@ impl Manager {
             fn trans<'a>(
                 init: bool,
                 view: impl Fn(Length) -> Element<'a, ManagerMessage> + 'a,
-            ) -> transition::Transition<'a, ManagerMessage, Theme, iced::Renderer, Animation<bool>>
-            {
+            ) -> transition::Transition<
+                'a,
+                ManagerMessage,
+                Element<'a, ManagerMessage>,
+                Animation<bool>,
+            > {
                 let length = Length::Fixed(350.0);
 
                 transition(
@@ -2125,7 +2115,7 @@ impl Manager {
                                     now,
                                 )
                             }),
-                            _ => break 'panel content.into(),
+                            _ => break 'panel content.boxed(),
                         },
                         Panel::CommentsClosing => match &self.state {
                             State::Ready {
@@ -2145,13 +2135,13 @@ impl Manager {
                                 )
                             })
                             .on_finish(ManagerMessage::PanelClosed),
-                            _ => break 'panel content.into(),
+                            _ => break 'panel content.boxed(),
                         },
                     };
 
-                    row!(content, trans).height(Length::Fill).into()
+                    row!(content, trans).height(Length::Fill).boxed()
                 }
-                None => content.into(),
+                None => content.boxed(),
             }
         };
 
@@ -2164,7 +2154,7 @@ impl Manager {
                         .on_complete(ManagerMessage::ModalToggled)
                         .toggle(open)
                         .center()
-                        .into()
+                        .boxed()
                 };
 
                 match view {
@@ -2512,7 +2502,7 @@ impl Manager {
 
     fn set_speed(&mut self, speed: f64) -> Task<Message> {
         let speed = speed.clamp(0.1, 3.0);
-        self.speed_toggle = false;
+        self.speed_popover = false;
 
         if self.settings.speed == speed {
             return Task::none();
@@ -3364,6 +3354,7 @@ fn draw_playlist<'a>(
 
             text::Style {
                 color: current.then_some(color),
+                selection: None,
             }
         };
 
@@ -3400,19 +3391,19 @@ fn draw_playlist<'a>(
         .on_press(ManagerMessage::Playlist(PlaylistMessage::PlayItem(idx)))
         .padding(0)
         .style(theme::button::text)
-        .into()
+        .boxed()
     });
 
     let items = container(column(items).spacing(8)).padding(padding);
 
     let actions = {
         let size = H6;
-        let position = tp::Position::Top;
         let color = |theme: &Theme, active: bool| {
             let color = theme.schema().primary.base.color;
 
             text::Style {
                 color: active.then_some(color),
+                selection: None,
             }
         };
 
@@ -3428,7 +3419,6 @@ fn draw_playlist<'a>(
                 !playlist.repeat,
             ))),
             "Loop",
-            position,
         );
 
         let shuffle = tooltip(
@@ -3443,7 +3433,6 @@ fn draw_playlist<'a>(
                 !playlist.shuffle,
             ))),
             "Shuffle",
-            position,
         );
 
         let auto_next = tooltip(
@@ -3451,7 +3440,6 @@ fn draw_playlist<'a>(
                 ManagerMessage::Playlist(PlaylistMessage::ToggleAutoNext(toggle))
             }),
             "Play next media",
-            position,
         );
 
         let save = tooltip(
@@ -3460,7 +3448,6 @@ fn draw_playlist<'a>(
                 .style(theme::button::text)
                 .on_press(ManagerMessage::Playlist(PlaylistMessage::Save)),
             "Save playlist",
-            position,
         );
 
         let center = row!(repeat, shuffle)
@@ -3500,7 +3487,7 @@ fn draw_comments<'a>(
     comments: &'a Comments,
     position: u64,
     span: u64,
-    theme: &Theme,
+    theme: &'a Theme,
     width: impl Into<Length>,
     now: Instant,
 ) -> Element<'a, ManagerMessage> {
@@ -3524,6 +3511,8 @@ fn draw_comments<'a>(
 
     let new: Element<'_, CommentMessage> = match new {
         Some((editor, comment)) => {
+            use iced_highlighter;
+
             let editor = text_editor(comment)
                 .id(editor.clone())
                 .on_action(CommentMessage::NewAction)
@@ -3539,7 +3528,12 @@ fn draw_comments<'a>(
                     }
                 })
                 .padding(6)
-                .highlight("markdown", iced::highlighter::Theme::Base16Ocean);
+                .highlight_with::<iced_highlighter::Parser>(
+                    iced_highlighter::Settings {
+                        token: "markdown".to_owned(),
+                    },
+                    Theme::highlight,
+                );
             let cancel = cancel_btn().on_press(CommentMessage::NewCancel);
             let save = save_btn().on_press(CommentMessage::NewSubmit);
 
@@ -3551,25 +3545,25 @@ fn draw_comments<'a>(
 
             let content = container(content).padding(4).style(theme::container::bw);
 
-            content.into()
+            content.boxed()
         }
         None => button(medium("New"))
             .padding([5, 5])
             .on_press(CommentMessage::New)
-            .into(),
+            .boxed(),
     };
 
     let new: Element<'_, CommentMessage> = column!(rule::horizontal(rule_height), new)
         .spacing(6.0)
         .align_x(Horizontal::Center)
         .padding(padding)
-        .into();
+        .boxed();
 
     let draw_comment = |comment: &'a Comment| {
         container(comment.view(now, theme))
             .height(Length::Fit.max(325.0))
             .width(Length::Fill)
-            .into()
+            .boxed()
     };
 
     let nulls = {
@@ -3599,7 +3593,7 @@ fn draw_comments<'a>(
 
     let content = scrollable(comments).height(Length::Fill).spacing(10);
 
-    let content: Element<'_, CommentMessage> = column!(nulls, content).spacing(10).into();
+    let content: Element<'_, CommentMessage> = column!(nulls, content).spacing(10).boxed();
 
     let content = column!(
         title,
@@ -3651,7 +3645,7 @@ fn draw_collection_add<'a>(
                 theme::button::text(theme, status)
             }
         })
-        .into()
+        .boxed()
     }
 
     let collections =
@@ -3684,7 +3678,7 @@ fn draw_collection_add<'a>(
         .spacing(24)
         .align_x(Horizontal::Center);
 
-    modal_container(content).width(Length::Fit.max(400)).into()
+    modal_container(content).width(Length::Fit.max(400)).boxed()
 }
 
 fn draw_general<'a>(
@@ -3783,7 +3777,7 @@ fn draw_general<'a>(
 
     column!(volume_amt, speed_amt, seek_amt, seek_amt_shift, cspan)
         .spacing(16)
-        .into()
+        .boxed()
 }
 
 fn draw_video<'a>(
@@ -3886,7 +3880,7 @@ fn draw_video<'a>(
         let handle = picklist_handle(size);
 
         let pick: Element<'_, VideoConfig> = if videos.is_empty() {
-            label_maker("None").size(size).into()
+            label_maker("None").size(size).boxed()
         } else {
             pick_list(config.selected_video.clone(), videos, video_info_to_string)
                 .handle(handle)
@@ -3894,7 +3888,7 @@ fn draw_video<'a>(
                 .font(regular_font())
                 .padding(LIST_PADDING)
                 .text_size(size)
-                .into()
+                .boxed()
         };
 
         row!(label, space::horizontal(), pick)
@@ -3932,13 +3926,14 @@ fn draw_video<'a>(
 
     column!(video, fit, gamma, brightness, contrast, hue, saturation)
         .spacing(16)
-        .into()
+        .boxed()
 }
 
 fn draw_subs<'a>(
     settings: &'a VideoSettings,
     config: &'a Config,
     subtitles: &'a [Subtitle],
+    path: &'a PathBuf,
     size: f32,
     padding: Padding,
     spacing: f32,
@@ -3956,7 +3951,7 @@ fn draw_subs<'a>(
         )
         .padding([3, 6])
         .style(theme::button::subtle)
-        .on_press(SubtitleConfig::SelectFile);
+        .on_press(SubtitleConfig::SelectFile(path.clone()));
 
         let path = config.subtitle_uri.as_ref().map(|path| trim_path(path, 3));
         let path: Element<'_, SubtitleConfig> = match path {
@@ -3971,7 +3966,7 @@ fn draw_subs<'a>(
             .padding([2, 5])
             .style(theme::button::text)
             .on_press(SubtitleConfig::ClearSelected)
-            .into(),
+            .boxed(),
             None => empty(),
         };
 
@@ -3986,7 +3981,7 @@ fn draw_subs<'a>(
         let handle = picklist_handle(size);
 
         let pick: Element<'_, SubtitleConfig> = if subtitles.is_empty() {
-            label_maker("None").size(size).into()
+            label_maker("None").size(size).boxed()
         } else {
             pick_list(config.selected_text.clone(), subtitles, subtitle_to_string)
                 .handle(handle)
@@ -3995,7 +3990,7 @@ fn draw_subs<'a>(
                 .font(regular_font())
                 .padding(LIST_PADDING)
                 .text_size(size)
-                .into()
+                .boxed()
         };
 
         row!(label, space::horizontal(), pick)
@@ -4023,7 +4018,7 @@ fn draw_subs<'a>(
             row!(label, space::horizontal(), input)
                 .align_y(Vertical::Center)
                 .spacing(spacing)
-                .into()
+                .boxed()
         } else {
             empty()
         };
@@ -4116,7 +4111,7 @@ fn draw_subs<'a>(
     column!(file, selection, offset, style)
         .width(Length::Fill)
         .spacing(12)
-        .into()
+        .boxed()
 }
 
 fn draw_audio<'a>(
@@ -4131,7 +4126,7 @@ fn draw_audio<'a>(
         let handle = picklist_handle(size);
 
         let pick: Element<'_, AudioConfig> = if audio.is_empty() {
-            label_maker("None").size(size).into()
+            label_maker("None").size(size).boxed()
         } else {
             pick_list(config.selected_audio.clone(), audio, audio_to_string)
                 .handle(handle)
@@ -4139,7 +4134,7 @@ fn draw_audio<'a>(
                 .font(regular_font())
                 .padding(LIST_PADDING)
                 .text_size(size)
-                .into()
+                .boxed()
         };
 
         row!(label, space::horizontal(), pick)
@@ -4147,7 +4142,7 @@ fn draw_audio<'a>(
             .spacing(spacing)
     };
 
-    column!(selection).width(Length::Fill).spacing(12).into()
+    column!(selection).width(Length::Fill).spacing(12).boxed()
 }
 
 fn draw_info<'a>(
@@ -4288,7 +4283,7 @@ fn draw_info<'a>(
 
     let content = scrollable(content).spacing(5.0).width(Length::Fill);
 
-    content.into()
+    content.boxed()
 }
 
 fn draw_config<'a>(
@@ -4325,20 +4320,25 @@ fn draw_config<'a>(
         )
         .clip(true)
         .height(Length::Fit.max(48.0))
-        .into()
+        .boxed()
     });
 
     let content = match curr_tab {
-        ConfigTab::General => {
-            draw_general(settings, size, padding, spacing).map(ConfigMessage::General)
-        }
-        ConfigTab::Video => {
-            draw_video(settings, config, videos, size, spacing).map(ConfigMessage::Video)
-        }
-        ConfigTab::Subtitles => draw_subs(settings, config, subtitles, size, padding, spacing)
-            .map(ConfigMessage::Subtitle),
-        ConfigTab::Audio => draw_audio(config, audio, size, spacing).map(ConfigMessage::Audio),
-        ConfigTab::Info => draw_info(config, item, file_size, size),
+        ConfigTab::General => draw_general(settings, size, padding, spacing)
+            .map(ConfigMessage::General)
+            .boxed(),
+        ConfigTab::Video => draw_video(settings, config, videos, size, spacing)
+            .map(ConfigMessage::Video)
+            .boxed(),
+        ConfigTab::Subtitles => draw_subs(
+            settings, config, subtitles, &item.path, size, padding, spacing,
+        )
+        .map(ConfigMessage::Subtitle)
+        .boxed(),
+        ConfigTab::Audio => draw_audio(config, audio, size, spacing)
+            .map(ConfigMessage::Audio)
+            .boxed(),
+        ConfigTab::Info => draw_info(config, item, file_size, size).boxed(),
     };
 
     let content = content.map(ManagerMessage::Config);
@@ -4360,7 +4360,7 @@ fn draw_config<'a>(
         .padding([16, 16])
         .width(600)
         .height(400)
-        .into()
+        .boxed()
 }
 
 fn label_maker<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a, Theme> {
@@ -4368,13 +4368,13 @@ fn label_maker<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a, Theme> 
 }
 
 fn panel_container<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
+    content: impl Widget<Message> + 'a,
     width: impl Into<Length>,
 ) -> Element<'a, Message> {
     container(content)
         .style(theme::container::bb)
         .width(width)
-        .into()
+        .boxed()
 }
 
 fn keep_awake() -> Result<keepawake::KeepAwake, keepawake::Error> {

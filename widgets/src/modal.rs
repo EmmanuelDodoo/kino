@@ -3,11 +3,11 @@
 use iced::{
     Element, Event, Length, Rectangle, Size, Transformation, Vector,
     advanced::{
-        self, Shell, Widget,
-        layout::{Layout, Node},
+        self, Shell,
+        layout::Layout,
         mouse,
         renderer::Quad,
-        widget::{self, tree},
+        widget::{self, Meta, Widget, tree},
     },
     animation::{Animation, Easing},
     time::{Duration, Instant},
@@ -15,8 +15,8 @@ use iced::{
 };
 
 pub fn modal<'a, Message, Theme: Catalog, Renderer>(
-    base: impl Into<Element<'a, Message, Theme, Renderer>>,
-    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    base: impl Widget<Message, Theme, Renderer> + 'a,
+    content: impl Widget<Message, Theme, Renderer> + 'a,
 ) -> Modal<'a, Message, Theme, Renderer> {
     Modal::new(base, content)
 }
@@ -103,12 +103,12 @@ where
 {
     /// Creates a new modal with the given `base` element and modal content
     pub fn new(
-        base: impl Into<Element<'a, Message, Theme, Renderer>>,
-        content: impl Into<Element<'a, Message, Theme, Renderer>>,
+        base: impl Widget<Message, Theme, Renderer> + 'a,
+        content: impl Widget<Message, Theme, Renderer> + 'a,
     ) -> Self {
         Self {
-            content: content.into(),
-            base: base.into(),
+            content: content._boxed(),
+            base: base._boxed(),
             width: Length::Fill,
             height: Length::Fill,
             position: Position::default(),
@@ -342,6 +342,8 @@ impl State {
     }
 }
 
+impl<Message, Theme, Renderer> Meta for Modal<'_, Message, Theme, Renderer> where Theme: Catalog {}
+
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for Modal<'a, Message, Theme, Renderer>
 where
@@ -376,31 +378,21 @@ where
         tree: &mut tree::Tree,
         renderer: &Renderer,
         limits: &advanced::layout::Limits,
-    ) -> advanced::layout::Node {
+    ) {
         let limits = limits.width(self.width).height(self.height);
 
-        let base_layout =
-            self.base
-                .as_widget_mut()
-                .layout(&mut tree.children[0], renderer, &limits);
+        self.base.layout(&mut tree.children[0], renderer, &limits);
 
-        let content_layout =
-            self.content
-                .as_widget_mut()
-                .layout(&mut tree.children[1], renderer, &limits);
+        self.content
+            .layout(&mut tree.children[1], renderer, &limits);
 
-        let content_size = content_layout.size();
+        let content_size = tree.children[1].size;
 
         let size = limits.resolve(self.width, self.height, Size::INFINITE);
 
-        let position =
-            content_layout.bounds().position() + self.position.node_translation(size, content_size);
+        tree.children[1].translation = self.position.node_translation(size, content_size);
 
-        let content_layout = content_layout.move_to(position);
-
-        
-
-        Node::with_children(size, vec![base_layout, content_layout])
+        tree.size = size;
     }
 
     fn draw(
@@ -409,7 +401,7 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         style: &advanced::renderer::Style,
-        layout: advanced::Layout<'_>,
+        layout: advanced::Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
@@ -420,15 +412,12 @@ where
             return;
         };
 
-        self.base.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout.child(0),
-            cursor,
-            &viewport,
-        );
+        let mut children = layout.iter(&tree.children);
+
+        let base = children.next().expect("Missing base layout");
+
+        self.base
+            .draw(base.1, renderer, theme, style, base.0, cursor, &viewport);
 
         if !state.done || state.animation_value() {
             let alpha = state.alpha();
@@ -443,9 +432,9 @@ where
                 blur_background,
             );
 
-            let content_layout = layout.child(1);
+            let content = children.next().expect("Missing content layout");
 
-            let translation = state.translation(self.position, content_layout.bounds());
+            let translation = state.translation(self.position, content.0.bounds());
 
             let translation = Transformation::translate(translation.x, translation.y);
             let scale = Transformation::scale(state.scale(self.position));
@@ -454,14 +443,8 @@ where
 
             renderer.with_layer(viewport, |renderer| {
                 renderer.with_transformation(transformation, |renderer| {
-                    self.content.as_widget().draw(
-                        &tree.children[1],
-                        renderer,
-                        theme,
-                        style,
-                        content_layout,
-                        cursor,
-                        &viewport,
+                    self.content.draw(
+                        content.1, renderer, theme, style, content.0, cursor, &viewport,
                     );
                 });
             });
@@ -472,51 +455,34 @@ where
         &mut self,
         tree: &mut tree::Tree,
         event: &iced::Event,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<State>();
-        let content_layout = layout.child(1);
+        let mut children = layout.iter_mut(&mut tree.children);
+
+        let base = children.next().expect("Missing base layout");
+        let content = children.next().expect("Missing content layout");
 
         if state.animation_value() {
-            self.content.as_widget_mut().update(
-                &mut tree.children[1],
-                event,
-                content_layout,
-                cursor,
-                renderer,
-                shell,
-                viewport,
+            self.content.update(
+                content.1, event, content.0, cursor, renderer, shell, viewport,
             );
 
             let captured = shell.is_event_captured();
             let interactive_event = !matches!(event, iced::Event::Window(_) | iced::Event::Waken);
-            let passthrough = !(interactive_event && cursor.is_over(content_layout.bounds()));
+            let passthrough = !(interactive_event && cursor.is_over(content.0.bounds()));
 
             if !captured && self.passthrough && passthrough {
-                self.base.as_widget_mut().update(
-                    &mut tree.children[0],
-                    event,
-                    layout.child(0),
-                    cursor,
-                    renderer,
-                    shell,
-                    viewport,
-                );
+                self.base
+                    .update(base.1, event, base.0, cursor, renderer, shell, viewport);
             }
         } else {
-            self.base.as_widget_mut().update(
-                &mut tree.children[0],
-                event,
-                layout.child(0),
-                cursor,
-                renderer,
-                shell,
-                viewport,
-            );
+            self.base
+                .update(base.1, event, base.0, cursor, renderer, shell, viewport);
         }
 
         match event {
@@ -527,7 +493,7 @@ where
                     return;
                 };
 
-                if cursor.is_over(layout.bounds()) && !cursor.is_over(content_layout.bounds()) {
+                if cursor.is_over(layout.bounds()) && !cursor.is_over(content.0.bounds()) {
                     shell.publish(message);
                     shell.capture_event();
                 }
@@ -552,30 +518,22 @@ where
     fn mouse_interaction(
         &self,
         tree: &tree::Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
-        let content_layout = layout.child(1);
+        let mut children = layout.iter(&tree.children);
+        let base = children.next().expect("Missing base layout");
+        let content = children.next().expect("Missing content layout");
 
-        if cursor.is_over(content_layout.bounds()) && state.animation_value() {
-            self.content.as_widget().mouse_interaction(
-                &tree.children[1],
-                content_layout,
-                cursor,
-                viewport,
-                renderer,
-            )
+        if cursor.is_over(content.0.bounds()) && state.animation_value() {
+            self.content
+                .mouse_interaction(content.1, content.0, cursor, viewport, renderer)
         } else if !state.animation_value() || self.passthrough {
-            self.base.as_widget().mouse_interaction(
-                &tree.children[0],
-                layout.child(0),
-                cursor,
-                viewport,
-                renderer,
-            )
+            self.base
+                .mouse_interaction(base.1, base.0, cursor, viewport, renderer)
         } else {
             mouse::Interaction::Idle
         }
@@ -584,89 +542,67 @@ where
     fn operate(
         &mut self,
         tree: &mut tree::Tree,
-        layout: Layout<'_>,
+        layout: Layout,
+        viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
         let state = tree.state.downcast_ref::<State>();
-        self.base.as_widget_mut().operate(
-            &mut tree.children[0],
-            layout.child(0),
-            renderer,
-            operation,
-        );
+        let mut children = layout.iter_mut(&mut tree.children);
+        let base = children.next().expect("Missing base layout");
+        let content = children.next().expect("Missing content layout");
+
+        self.base
+            .operate(base.1, base.0, viewport, renderer, operation);
 
         if state.animation_value() {
-            self.content.as_widget_mut().operate(
-                &mut tree.children[1],
-                layout.child(1),
-                renderer,
-                operation,
-            );
+            self.content
+                .operate(content.1, content.0, viewport, renderer, operation);
         }
     }
 
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut tree::Tree,
-        layout: Layout<'b>,
+        layout: Layout,
         renderer: &Renderer,
         viewport: &Rectangle,
         translation: Vector,
-    ) -> Option<advanced::overlay::Element<'b, Message, Theme, Renderer>> {
+        window: Size,
+    ) -> Vec<advanced::overlay::Element<'b, Message, Theme, Renderer>> {
         let state = tree.state.downcast_ref::<State>();
+        let mut children = layout.iter_mut(&mut tree.children);
 
         if state.animation_value() {
             if self.passthrough || !state.done {
-                let overlays = [&mut self.base, &mut self.content]
+                [&mut self.base, &mut self.content]
                     .into_iter()
-                    .zip(tree.children.iter_mut().zip(layout.children()))
-                    .flat_map(|(element, (tree, layout))| {
-                        element.as_widget_mut().overlay(
-                            tree,
-                            layout,
-                            renderer,
-                            viewport,
-                            translation,
-                        )
+                    .zip(children)
+                    .flat_map(|(element, (layout, tree))| {
+                        element.overlay(tree, layout, renderer, viewport, translation, window)
                     })
-                    .collect();
-
-                let group = advanced::overlay::Group::with_children(overlays);
-
-                Some(group.overlay())
+                    .collect()
             } else {
-                self.content.as_widget_mut().overlay(
-                    &mut tree.children[1],
-                    layout.child(1),
+                let _ = children.next();
+                let content = children.next().expect("Missing content layout");
+
+                self.content.overlay(
+                    content.1,
+                    content.0,
                     renderer,
                     viewport,
                     translation,
+                    window,
                 )
             }
         } else if self.passthrough {
-            self.base.as_widget_mut().overlay(
-                &mut tree.children[0],
-                layout.child(0),
-                renderer,
-                viewport,
-                translation,
-            )
-        } else {
-            None
-        }
-    }
-}
+            let base = children.next().expect("Missing base layout");
 
-impl<'a, Message, Theme, Renderer> From<Modal<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Renderer: advanced::Renderer + 'a,
-    Message: Clone + 'a,
-    Theme: 'a + Catalog,
-{
-    fn from(value: Modal<'a, Message, Theme, Renderer>) -> Self {
-        Element::new(value)
+            self.base
+                .overlay(base.1, base.0, renderer, viewport, translation, window)
+        } else {
+            Vec::default()
+        }
     }
 }
 

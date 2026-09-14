@@ -7,8 +7,8 @@ use iced::{
     animation::Animation,
     time::{Instant, milliseconds},
     widget::{
-        self, button, center_x, column, container, hover, markdown, operation, rich_text, row,
-        scrollable, sensor, text, text_editor,
+        self, Widget, button, center_x, column, container, hover, markdown, operation, rich_text,
+        row, scrollable, sensor, text, text_editor,
     },
 };
 use registry::models::{self, CommentId, VideoId};
@@ -206,7 +206,7 @@ impl Comment {
     pub fn view<'a, Message: 'a + CommentMessage + Clone>(
         &'a self,
         now: Instant,
-        theme: &Theme,
+        theme: &'a Theme,
     ) -> Element<'a, Message> {
         let id = self.inner.id;
         let timestamp = self.inner.timestamp;
@@ -216,6 +216,8 @@ impl Comment {
 
         match &self.mode {
             Mode::Edit(editor) => {
+                use iced_highlighter;
+
                 let editor = text_editor(editor)
                     .id(self.text_editor.clone())
                     .font(typo::regular_font())
@@ -237,7 +239,12 @@ impl Comment {
                     .size(size)
                     .height(Length::Fit.max(250.0))
                     .padding(6)
-                    .highlight("markdown", iced::highlighter::Theme::Base16Ocean);
+                    .highlight_with::<iced_highlighter::Parser>(
+                        iced_highlighter::Settings {
+                            token: "markdown".to_owned(),
+                        },
+                        Theme::highlight,
+                    );
                 let cancel = cancel_btn().on_press(Message::cancel(id, timestamp));
                 let save = save_btn().on_press(Message::save(id, timestamp));
 
@@ -253,16 +260,15 @@ impl Comment {
                     container::Style { ..default }
                 });
 
-                content.into()
+                content.boxed()
             }
             Mode::View(markdown) => {
                 let settings = {
-                    let base = markdown::Settings::with_text_size(size, theme);
+                    let base = markdown::Settings::with_text_size(size);
                     markdown::Settings {
-                        style: markdown::Style {
-                            font: typo::regular_font(),
-                            ..base.style
-                        },
+                        font: typo::regular_font(),
+                        inline_code_font: typo::mono_font(),
+                        code_block_font: typo::mono_font(),
                         ..base
                     }
                 };
@@ -274,6 +280,7 @@ impl Comment {
                         id,
                         timestamp,
                         images: &self.images,
+                        theme,
                         now,
                     },
                 );
@@ -319,7 +326,7 @@ impl Comment {
                         }
                     });
 
-                content.into()
+                content.boxed()
             }
         }
     }
@@ -396,10 +403,19 @@ pub struct CommentViewer<'a> {
     pub id: CommentId,
     pub timestamp: Option<u64>,
     pub images: &'a HashMap<String, Image>,
+    pub theme: &'a Theme,
     pub now: Instant,
 }
 
 impl<'a, Message: 'a + CommentMessage> markdown::Viewer<'a, Message, Theme> for CommentViewer<'a> {
+    fn theme(&self) -> &Theme {
+        self.theme
+    }
+
+    fn highlighter(&self) -> &dyn text::Highlighter<iced::Code, Theme> {
+        &Theme::highlight
+    }
+
     fn on_link_click(url: String) -> Message {
         Message::link(url)
     }
@@ -410,7 +426,7 @@ impl<'a, Message: 'a + CommentMessage> markdown::Viewer<'a, Message, Theme> for 
         url: &'a markdown::Uri,
         title: &'a str,
         alt: &markdown::Text,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message, Theme> + 'a {
         use iced::widget::markdown::Catalog;
         let id = self.id;
         let timestamp = self.timestamp;
@@ -422,23 +438,26 @@ impl<'a, Message: 'a + CommentMessage> markdown::Viewer<'a, Message, Theme> for 
                     .scale(fade_in.interpolate(1.2, 1.0, self.now)),
             )
             .height(Length::Fit.max(200))
-            .into(),
+            .boxed(),
             Some(Image::Errored(error)) => {
                 let msg = format!("{title} image download errored. {error}");
 
                 typo::sized_regular(msg, typo::H7)
                     .style(theme::text::danger)
-                    .into()
+                    .boxed()
             }
             None | Some(Image::Loading) => sensor(
-                container(rich_text(alt.spans(settings.style)).on_link_click(Self::on_link_click))
-                    .padding(settings.spacing.0)
-                    .class(Theme::code_block()),
+                container(
+                    rich_text(alt.spans(settings, self.theme, &Theme::highlight))
+                        .on_link_click(Self::on_link_click),
+                )
+                .padding(settings.spacing.0)
+                .class(Theme::code_block()),
             )
             .key_ref(url.as_str())
             .delay(milliseconds(500))
             .on_show(move |_size| Message::image_shown(id, timestamp, url.clone()))
-            .into(),
+            .boxed(),
         }
     }
 }

@@ -4,19 +4,21 @@ use crate::config::{
     SubtitleDescription, VideoFilters, VideoSettings,
 };
 use crate::db::Operation;
-use crate::theme::{self, Theme};
+use crate::theme;
 use crate::utils::{
     self, FontState, Scroll, cancel_btn, empty, icons, icons::sized_button, input_actions,
-    modal_container, path_container, picklist_handle, save_btn, tooltip, trim_path, typo::*,
+    modal_container, path_container, picklist_handle, save_btn, scroll_to, tooltip, trim_path,
+    typo::*,
 };
+use crate::{Theme, Widget};
 use devutils::source::SourceSet;
 use iced::{
     Color, Length, Task,
     alignment::{Horizontal, Vertical},
     font::Family,
     widget::{
-        button, center_x, checkbox, column, container, operation, pick_list, rich_text, row, rule,
-        scrollable, slider, space, span, table, text, text_input, tooltip::Tooltip,
+        button, center_x, checkbox, column, container, pick_list, rich_text, row, rule, scrollable,
+        slider, space, span, table, text, text_input, tooltip::Tooltip,
     },
 };
 use registry::models::{Directory, DirectoryId, MediaType, humanize_datetime};
@@ -287,7 +289,7 @@ pub enum SubtitleMessage {
 #[derive(Debug, Clone)]
 pub enum SettingsMessage {
     Goto(Page),
-    Scroll(scrollable::Viewport),
+    Scroll(scrollable::Scroll),
     OpenLog,
     OpenConfig,
     General(GeneralMessage),
@@ -451,8 +453,8 @@ impl Settings {
         match message {
             SettingsMessage::None => Task::none(),
             SettingsMessage::Goto(page) => self.goto(page),
-            SettingsMessage::Scroll(viewport) => {
-                let offset = viewport.absolute_offset();
+            SettingsMessage::Scroll(scroll) => {
+                let offset = scroll.destination().absolute_offset();
                 match self.page {
                     Page::General => self.scroll_state.general.offset = offset,
                     Page::Video => self.scroll_state.video.offset = offset,
@@ -1210,7 +1212,7 @@ impl Settings {
         );
 
         match self.modal.view() {
-            None => content.into(),
+            None => content.boxed(),
             Some((view, opened)) => {
                 let modal = |overlay| {
                     widgets::modal(content, overlay)
@@ -1218,7 +1220,7 @@ impl Settings {
                         .toggle(opened)
                         .on_complete(SettingsMessage::ModalToggled)
                         .center()
-                        .into()
+                        .boxed()
                 };
 
                 match view {
@@ -1273,7 +1275,7 @@ impl Settings {
 
         let content = container(content);
 
-        content.into()
+        content.boxed()
     }
 
     fn content_area(&self) -> Element<'_, SettingsMessage> {
@@ -1326,7 +1328,7 @@ impl Settings {
             .clip(true)
             .height(Length::Fill)
             .width(Length::Fill)
-            .into()
+            .boxed()
     }
 
     fn general(&self) -> Element<'_, SettingsMessage> {
@@ -1404,7 +1406,7 @@ impl Settings {
 
         let content = center_x(content);
 
-        content.into()
+        content.boxed()
     }
 
     fn video(&self) -> Element<'_, SettingsMessage> {
@@ -1465,7 +1467,7 @@ impl Settings {
 
         let content = center_x(content);
 
-        content.into()
+        content.boxed()
     }
 
     fn keybinds(&self) -> Element<'_, SettingsMessage> {
@@ -1604,20 +1606,20 @@ impl Settings {
             .spacing(48.0)
             .height(Length::Fill);
 
-        content.into()
+        content.boxed()
     }
 
     fn update_scroll(&mut self) -> Task<Message> {
         match self.page {
-            Page::General => operation::scroll_to(
+            Page::General => scroll_to(
                 self.scroll_state.general.id.clone(),
                 self.scroll_state.general.offset,
             ),
-            Page::Video => operation::scroll_to(
+            Page::Video => scroll_to(
                 self.scroll_state.video.id.clone(),
                 self.scroll_state.video.offset,
             ),
-            Page::Keybinds => operation::scroll_to(
+            Page::Keybinds => scroll_to(
                 self.scroll_state.keybinds.id.clone(),
                 self.scroll_state.keybinds.offset,
             ),
@@ -1757,17 +1759,11 @@ fn side_button<'a>(
     )
     .clip(true)
     .height(Length::Fit.max(48.0))
-    .into()
+    .boxed()
 }
 
-fn help<'a, Message: 'a>(label: &'a str) -> Tooltip<'a, Message, Theme> {
-    use iced::widget::tooltip::Position;
-
-    tooltip(
-        icons::icon(icons::HELP).size(TEXT_SIZE / RATIO),
-        label,
-        Position::Right,
-    )
+fn help<'a, Message: 'a>(label: &'a str) -> Tooltip<impl Widget<Message>, impl Widget<Message>> {
+    tooltip(icons::icon(icons::HELP).size(TEXT_SIZE / RATIO), label)
 }
 
 async fn pick_folder() -> Option<PathBuf> {
@@ -1836,7 +1832,7 @@ fn draw_folder_selection<'a>(path: &'a Path, kind: &'a MediaType) -> Element<'a,
     modal_container(content)
         .width(Length::Fit.max(450.0))
         .padding([12, 16])
-        .into()
+        .boxed()
 }
 
 fn draw_capture_key<'a>(
@@ -1850,7 +1846,7 @@ fn draw_capture_key<'a>(
             let keypress = table_key(keypress);
             container(keypress)
         }
-        None => container("Press a Key"),
+        None => container("Press a Key".boxed()),
     }
     .center_x(Length::Fill)
     .center_y(40)
@@ -1871,15 +1867,15 @@ fn draw_capture_key<'a>(
         KeyAction::General(Some(action)) => medium(format!("Conflicts with {action}"))
             .size(size / RATIO)
             .style(theme::text::danger)
-            .into(),
+            .boxed(),
         KeyAction::Video(Some(action)) => medium(format!("Conflicts with {action}"))
             .size(size / RATIO)
             .style(theme::text::danger)
-            .into(),
+            .boxed(),
         KeyAction::Settings(Some(action)) => medium(format!("Conflicts with {action}"))
             .size(size / RATIO)
             .style(theme::text::danger)
-            .into(),
+            .boxed(),
         _ => empty(),
     };
 
@@ -1906,7 +1902,7 @@ fn draw_capture_key<'a>(
                     .handle(picklist_handle(size))
                     .padding(padding)
                     .text_size(size)
-                    .into(),
+                    .boxed(),
                 selected.is_some(),
             ),
             KeyAction::Video(selected) => (
@@ -1917,7 +1913,7 @@ fn draw_capture_key<'a>(
                     .handle(picklist_handle(size))
                     .padding(padding)
                     .text_size(size)
-                    .into(),
+                    .boxed(),
                 selected.is_some(),
             ),
             KeyAction::Settings(selected) => (
@@ -1930,7 +1926,7 @@ fn draw_capture_key<'a>(
                     .handle(picklist_handle(size))
                     .padding(padding)
                     .text_size(size)
-                    .into(),
+                    .boxed(),
                 selected.is_some(),
             ),
         };
@@ -1953,7 +1949,7 @@ fn draw_capture_key<'a>(
 
     let content = column!(key, action, btns).spacing(16);
 
-    modal_container(content).width(300).into()
+    modal_container(content).width(300).boxed()
 }
 
 fn label_maker<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a, Theme> {
@@ -1980,7 +1976,7 @@ fn table_name<'a>(
 
     row!(label, space::horizontal(), clear)
         .align_y(Vertical::Center)
-        .into()
+        .boxed()
 }
 
 fn table_description<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a, Theme> {
@@ -1997,7 +1993,7 @@ fn table_keys<'a>(page: Page, keys: &[KeyPress]) -> Element<'a, SettingsMessage>
         binding_tooltip(key, "Remove binding")
     });
 
-    row(keys).spacing(6).width(Length::Fill).wrap().into()
+    row(keys).spacing(6).width(Length::Fill).wrap().boxed()
 }
 
 fn table_key<'a>(key: &KeyPress) -> Element<'a, SettingsMessage> {
@@ -2014,17 +2010,16 @@ fn table_key<'a>(key: &KeyPress) -> Element<'a, SettingsMessage> {
         .align_x(Horizontal::Center)
         .align_y(Vertical::Center);
 
-    content.into()
+    content.boxed()
 }
 
 fn binding_tooltip<'a>(
-    content: impl Into<Element<'a, SettingsMessage>>,
+    content: impl Widget<SettingsMessage> + 'a,
     label: &'a str,
 ) -> Element<'a, SettingsMessage> {
     use crate::utils::tooltip;
-    use iced::widget::tooltip::Position;
 
-    tooltip(content, label, Position::Top).into()
+    tooltip(content, label).boxed()
 }
 
 fn draw_subtitles<'a>(
@@ -2150,7 +2145,7 @@ fn draw_subtitles<'a>(
 
 fn section<'a, Message: 'a>(
     label: &'a str,
-    content: impl Into<Element<'a, Message>>,
+    content: impl Widget<Message> + 'a,
 ) -> Element<'a, Message> {
     let header = section_label(label);
 
@@ -2158,7 +2153,7 @@ fn section<'a, Message: 'a>(
         .padding(PADDING)
         .style(theme::container::bw);
 
-    column!(header, content).spacing(SPACING).into()
+    column!(header, content).spacing(SPACING).boxed()
 }
 
 fn draw_general<'a>(
@@ -3087,7 +3082,7 @@ fn draw_filters<'a>(filters: &VideoFilters) -> Element<'a, VideoFilterMessage> {
 }
 
 fn horizontal_rule<'a, Message: 'a>() -> Element<'a, Message> {
-    rule::horizontal(1.0).into()
+    rule::horizontal(1.0).boxed()
 }
 
 fn toggler<'a, Message: 'a + Clone>(is_checked: bool) -> widgets::Toggler<'a, Message, Theme> {

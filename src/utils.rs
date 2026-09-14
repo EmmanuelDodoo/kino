@@ -4,8 +4,21 @@ use crate::config::SubtitleDescription;
 pub use length::InterpolableLength;
 pub mod icons;
 pub mod typo;
-use crate::Element;
 use crate::theme::{self, Theme};
+use crate::{Element, Widget};
+use iced::widget::Button;
+pub use tooltip::tooltip;
+
+pub fn scroll_to<T>(
+    id: impl Into<iced::widget::Id>,
+    offset: impl Into<iced::widget::scrollable::AbsoluteOffset<Option<f32>>>,
+) -> iced::Task<T> {
+    iced::widget::operation::scrollable::scroll_to(
+        id,
+        offset,
+        iced::widget::operation::Animation::Smooth,
+    )
+}
 
 pub fn toggler<'a, Message, Theme: iced::widget::toggler::Catalog>(
     is_checked: bool,
@@ -15,16 +28,16 @@ pub fn toggler<'a, Message, Theme: iced::widget::toggler::Catalog>(
 
 /// Returns an empty [`iced::Element`].
 pub fn empty<'a, Message: 'a>() -> Element<'a, Message> {
-    iced::widget::Space::new().width(0).height(0).into()
+    iced::widget::Space::new().width(0).height(0).boxed()
 }
 
-pub fn save_btn<'a, Message: 'a + Clone>() -> iced::widget::Button<'a, Message, Theme> {
+pub fn save_btn<'a, Message: 'a + Clone>() -> Button<'a, Message, impl Widget<Message>, Theme> {
     iced::widget::button(typo::medium("Save")).style(theme::styles::button::primary)
 }
 
 pub fn delete_btn<'a, Message: 'a + Clone>(
     label: &'a str,
-) -> iced::widget::Button<'a, Message, Theme> {
+) -> Button<'a, Message, impl Widget<Message>, Theme> {
     use iced::widget::{button, row};
 
     button(
@@ -39,49 +52,15 @@ pub fn delete_btn<'a, Message: 'a + Clone>(
     .style(theme::styles::button::danger)
 }
 
-pub fn cancel_btn<'a, Message: 'a + Clone>() -> iced::widget::Button<'a, Message, Theme> {
+pub fn cancel_btn<'a, Message: 'a + Clone>() -> Button<'a, Message, impl Widget<Message>, Theme> {
     iced::widget::button(typo::medium("Cancel")).style(theme::styles::button::secondary)
-}
-
-pub fn tooltip<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
-    label: impl iced::widget::text::IntoFragment<'a>,
-    position: iced::widget::tooltip::Position,
-) -> iced::widget::Tooltip<'a, Message, Theme> {
-    use iced::Length;
-    use iced::Shadow;
-    use iced::widget::{container, tooltip};
-
-    tooltip(
-        content,
-        container(typo::sized_medium(label, typo::H8))
-            .clip(true)
-            .width(Length::Fit.max(350))
-            .height(Length::Fit.max(100))
-            .padding([5, 10])
-            .style(|theme: &Theme| {
-                let schema = theme.schema();
-                let color = schema.neutral.strong.color;
-                let default = theme::styles::container::nw(theme);
-                let shadow = Shadow {
-                    color,
-                    blur_radius: schema.radii.boxes,
-                    offset: [0.0, 0.0].into(),
-                };
-
-                container::Style { shadow, ..default }
-            }),
-        position,
-    )
-    .delay(iced::time::Duration::from_millis(500))
-    .gap(2.0)
 }
 
 pub fn path_container<'a, Message>(
     path: impl iced::widget::text::IntoFragment<'a>,
     text_size: f32,
     rtl: bool,
-) -> iced::widget::Container<'a, Message, Theme> {
+) -> iced::widget::Container<'a, impl Widget<Message>, Theme> {
     let path = widgets::marquee(path)
         .size(text_size)
         .font(typo::mono_font())
@@ -100,8 +79,8 @@ pub fn path_container<'a, Message>(
 }
 
 pub fn modal_container<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
-) -> iced::widget::Container<'a, Message, Theme> {
+    content: impl Widget<Message>,
+) -> iced::widget::Container<'a, impl Widget<Message>, Theme> {
     use iced::alignment::{Horizontal, Vertical};
     use iced::widget::container;
 
@@ -113,14 +92,14 @@ pub fn modal_container<'a, Message: 'a>(
         .align_x(Horizontal::Center)
 }
 
-pub fn picklist_handle(size: f32) -> iced::widget::pick_list::Handle<iced::Font> {
+pub fn picklist_handle(size: f32) -> iced::widget::pick_list::Handle {
     use iced::widget::{pick_list, text};
 
     let up = pick_list::Icon {
         font: icons::FONT,
         code_point: icons::CHEV_UP,
         size: Some(size.into()),
-        line_height: text::LineHeight::Relative(1.0),
+        line_height: Some(text::LineHeight::Relative(1.0)),
         shaping: text::Shaping::Basic,
     };
 
@@ -128,7 +107,7 @@ pub fn picklist_handle(size: f32) -> iced::widget::pick_list::Handle<iced::Font>
         font: icons::FONT,
         code_point: icons::CHEV_DOWN,
         size: Some(size.into()),
-        line_height: text::LineHeight::Relative(1.0),
+        line_height: Some(text::LineHeight::Relative(1.0)),
         shaping: text::Shaping::Basic,
     };
 
@@ -151,7 +130,7 @@ pub fn input_actions<'a, Message: 'a + Clone>(
         .style(theme::button::subtle_inv)
         .on_press(decrease);
 
-    iced::widget::column!(incr, decr).spacing(2.0).into()
+    iced::widget::column!(incr, decr).spacing(2.0).boxed()
 }
 
 pub fn trim_path(path: &Path, components: usize) -> String {
@@ -170,7 +149,7 @@ pub fn trim_path(path: &Path, components: usize) -> String {
 pub fn draw_subtitles<'a, Message: 'a>(
     subtitles: &'a str,
     description: &'a SubtitleDescription,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     use iced::alignment::Vertical;
     use iced::font::Font;
     use iced::widget::container;
@@ -203,7 +182,7 @@ pub fn draw_subtitles<'a, Message: 'a>(
             }
         });
 
-    subtitles.into()
+    subtitles
 }
 
 fn _convert_color_str(input: &str) -> Option<u32> {
@@ -288,14 +267,14 @@ pub fn rand_u32() -> u32 {
 #[derive(Debug, Clone)]
 pub struct Scroll {
     pub id: iced::widget::Id,
-    pub offset: iced::widget::operation::AbsoluteOffset,
+    pub offset: iced::widget::operation::scrollable::AbsoluteOffset,
 }
 
 impl Scroll {
     pub fn new() -> Self {
         Self {
             id: iced::widget::Id::unique(),
-            offset: iced::widget::operation::AbsoluteOffset::default(),
+            offset: iced::widget::operation::scrollable::AbsoluteOffset::default(),
         }
     }
 }
@@ -321,6 +300,45 @@ impl FontState {
         let state = widgets::font_selection::State::new(fonts);
 
         Self { state, selected }
+    }
+}
+
+pub mod tooltip {
+    use super::typo;
+    use crate::Widget;
+    use crate::theme;
+    use iced::widget::{self, container, text};
+
+    pub fn tooltip<'a, Message: 'a>(
+        content: impl Widget<Message>,
+        label: impl text::IntoFragment<'a>,
+    ) -> widget::Tooltip<impl Widget<Message>, impl Widget<Message>> {
+        use iced::Length;
+        use iced::Shadow;
+        use iced::widget::tooltip;
+
+        tooltip(
+            content,
+            container(typo::sized_medium(label, typo::H8))
+                .clip(true)
+                .width(Length::Fit.max(350))
+                .height(Length::Fit.max(100))
+                .padding([5, 10])
+                .style(|theme: &crate::Theme| {
+                    let schema = theme.schema();
+                    let color = schema.neutral.strong.color;
+                    let default = theme::styles::container::nw(theme);
+                    let shadow = Shadow {
+                        color,
+                        blur_radius: schema.radii.boxes,
+                        offset: [0.0, 0.0].into(),
+                    };
+
+                    container::Style { shadow, ..default }
+                }),
+        )
+        .delay(iced::time::Duration::from_millis(500))
+        .gap(2.0)
     }
 }
 

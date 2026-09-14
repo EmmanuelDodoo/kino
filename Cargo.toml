@@ -17,10 +17,7 @@ depends = [
   "gstreamer1.0-plugins-bad",
   "gstreamer1.0-pipewire",
 ]
-assets = [
-  { source = "resources/packaging/io.github.EmmanuelDodoo.Kino.desktop", dest = "/usr/share/applications/io.github.EmmanuelDodoo.Kino.desktop", mode = "664" },
-  { source = "resources/packaging/io.github.EmmanuelDodoo.Kino.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.EmmanuelDodoo.Kino.png", mode = "664" }
-]
+assets = [{ source = "resources/packaging/io.github.EmmanuelDodoo.Kino.desktop", dest = "/usr/share/applications/io.github.EmmanuelDodoo.Kino.desktop", mode = "664" }, { source = "resources/packaging/io.github.EmmanuelDodoo.Kino.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.EmmanuelDodoo.Kino.png", mode = "664" }]
 
 [workspace]
 members = ["core/", "devutils/", "registry/", "widgets/"]
@@ -38,21 +35,27 @@ devutils = { path = "devutils/", version = "0.1.0" }
 fancy-regex = "0.16"
 glib = "0.20"  # gobject traits and error type
 gstreamer = "0.23"
-iced = { git = "https://github.com/iced-rs/iced", rev = "8d1955d", features = [
-  "advanced",
-  "canvas",
-  "highlighter",
-  "image",
-  "markdown",
-  "tokio",
-  "wgpu",
-] }
+iced = {
+  git = "https://github.com/iced-rs/iced",
+  rev = "82c1e9e",
+  features = [
+    "advanced",
+    "canvas",
+    "highlighter",
+    "image",
+    "markdown",
+    "tokio",
+    "wgpu",
+  ]
+}
+iced_highlighter = { package = "iced_highlighter", git = "https://github.com/iced-rs/iced/", rev = "82c1e9e" }
 image = "0.25"
 rand = "0.8"
 registry = { path = "registry/", version = "0.1.0" }
 reqwest = { version = "0.12", features = ["json"] }
 rusqlite = { version = "0.37", features = ["bundled", "chrono", "uuid"] }
 serde = { version = "1.0", features = ["derive"] }
+smol_str = { version = "0.3", features = ["serde"] }
 tokio = { version = "1.47", features = ["fs"] }
 tracing = "0.1"
 url = "2"
@@ -73,9 +76,10 @@ fancy-regex.workspace = true
 html-escape = "0.2"
 humantime = "2.3"
 iced.workspace = true
+iced_highlighter.workspace = true
+# iced_video_player = { path = "../ivp_fork" }
 iced_video_player = { git = "https://github.com/EmmanuelDodoo/iced_video_player" }
 image.workspace = true
-# iced_video_player = { path = "../ivp_fork" }
 keepawake = "0.6.0"
 open = "5.3.3"
 rand.workspace = true
@@ -84,7 +88,6 @@ reqwest.workspace = true
 rfd = "0.16"
 rusqlite.workspace = true
 serde.workspace = true
-smol_str = { version = "0.2", features = ["serde"] }
 tokio.workspace = true
 toml = { version = "0.9" }
 tracing.workspace = true
@@ -102,3 +105,6 @@ opt-level = 3
 
 [profile.release]
 lto = "thin"
+
+[lints]
+workspace = true

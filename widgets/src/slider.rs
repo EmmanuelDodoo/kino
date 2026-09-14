@@ -2,17 +2,18 @@
 //! Source: https://github.com/jazzfool/jangal/blob/main/src/ui/screen/player/seekbar.rs
 //!
 use iced::{
-    Border, Element, Event, Length, Pixels, Point, Rectangle, Size,
+    Border, Event, Length, Pixels, Point, Rectangle, Size,
     advanced::{
         self, Shell, image,
         layout::{self, Layout},
         mouse, renderer, text,
         widget::{
-            Widget,
+            Meta, Widget,
             tree::{self, Tree},
         },
     },
     border::Radius,
+    font::Font,
     keyboard::{self, Key, key},
     touch,
     widget::slider::{Catalog, HandleShape, Status, Style, StyleFn},
@@ -27,14 +28,14 @@ use std::{ops::RangeInclusive, time::Duration};
 pub struct VideoSlider<'a, Message, Theme = iced::Theme, Renderer = iced::Renderer>
 where
     Theme: Catalog,
-    Renderer: image::Renderer + text::Renderer,
+    Renderer: image::Renderer,
 {
     range: RangeInclusive<f64>,
     step: f64,
     shift_step: Option<f64>,
     value: f64,
     thumbnails: &'a [Renderer::Handle],
-    thumbnail_font: <Renderer as text::Renderer>::Font,
+    thumbnail_font: Font,
     duration: Duration,
     default: Option<f64>,
     on_change: Box<dyn Fn(f64) -> Message + 'a>,
@@ -67,7 +68,7 @@ where
         value: f64,
         on_change: F,
         thumbnails: &'a [Renderer::Handle],
-        thumbnail_font: <Renderer as text::Renderer>::Font,
+        thumbnail_font: Font,
         duration: Duration,
     ) -> Self
     where
@@ -140,7 +141,7 @@ where
         self
     }
 
-    pub fn thumbnail_font(mut self, font: impl Into<Renderer::Font>) -> Self {
+    pub fn thumbnail_font(mut self, font: impl Into<Font>) -> Self {
         self.thumbnail_font = font.into();
         self
     }
@@ -171,6 +172,11 @@ where
     }
 }
 
+impl<Message, Theme: Catalog, Renderer: image::Renderer> Meta
+    for VideoSlider<'_, Message, Theme, Renderer>
+{
+}
+
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for VideoSlider<'_, Message, Theme, Renderer>
 where
@@ -193,20 +199,15 @@ where
         }
     }
 
-    fn layout(
-        &mut self,
-        _tree: &mut Tree,
-        _renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        layout::atomic(limits, self.width, self.height)
+    fn layout(&mut self, tree: &mut Tree, _renderer: &Renderer, limits: &layout::Limits) {
+        tree.size = layout::atomic(limits, self.width, self.height);
     }
 
     fn update(
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         _renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
@@ -382,7 +383,7 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         _style: &renderer::Style,
-        layout: Layout<'_>,
+        layout: Layout,
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
@@ -463,7 +464,7 @@ where
     fn mouse_interaction(
         &self,
         tree: &Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &Renderer,
@@ -482,15 +483,16 @@ where
     fn overlay<'a>(
         &'a mut self,
         state: &'a mut Tree,
-        layout: Layout<'a>,
+        layout: Layout,
         renderer: &Renderer,
         _viewport: &Rectangle,
         translation: iced::Vector,
-    ) -> Option<advanced::overlay::Element<'a, Message, Theme, Renderer>> {
+        window: Size,
+    ) -> Vec<advanced::overlay::Element<'a, Message, Theme, Renderer>> {
         let state = state.state.downcast_ref::<State>();
 
         if !state.is_hovering && !state.is_dragging {
-            return None;
+            return vec![];
         }
 
         let cursor_percent =
@@ -512,49 +514,43 @@ where
             (position % 3600) % 60,
         );
 
-        let mut overlay = vec![];
+        let mut overlays = vec![];
 
         if let Some(image) = self.thumbnails.get(image_index) {
-            overlay.push(advanced::overlay::Element::new(Box::new(
-                ThumbnailOverlay {
-                    position: layout.position() + translation,
-                    content_bounds: layout.bounds(),
-                    image,
-                    image_size: iced::Size::new(
-                        image_size.width as f32 / image_size.height as f32 * 100.0,
-                        100.0,
-                    ),
-                    cursor_position: state.cursor_position,
-                },
-            )));
+            let size = Size::new(
+                image_size.width as f32 / image_size.height as f32 * 100.0,
+                100.0,
+            );
+
+            let position = layout.position() + translation;
+
+            let overlay = ThumbnailOverlay::new(
+                image,
+                size,
+                position,
+                state.cursor_position,
+                layout.bounds(),
+                window,
+            );
+
+            overlays.push(advanced::overlay::Element::new(Box::new(overlay)));
         }
 
-        overlay.push(advanced::overlay::Element::new(Box::new(
-            TimestampOverlay {
-                position: layout.position() + translation,
-                content_bounds: layout.bounds(),
-                timestamp,
-                size: iced::Size::new(80.0, 20.0),
-                cursor_position: state.cursor_position,
-                font: self.thumbnail_font,
-            },
-        )));
+        let position = layout.position() + translation;
 
-        Some(advanced::overlay::Group::with_children(overlay).overlay())
-    }
-}
+        let timestamp = TimestampOverlay::new(
+            timestamp,
+            self.thumbnail_font,
+            position,
+            state.cursor_position,
+            Size::new(80.0, 20.0),
+            layout.bounds(),
+            window,
+        );
 
-impl<'a, Message, Theme, Renderer> From<VideoSlider<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Message: Clone + 'a,
-    Theme: Catalog + 'a,
-    Renderer: advanced::Renderer + image::Renderer + text::Renderer + 'a,
-{
-    fn from(
-        slider: VideoSlider<'a, Message, Theme, Renderer>,
-    ) -> Element<'a, Message, Theme, Renderer> {
-        Element::new(slider)
+        overlays.push(advanced::overlay::Element::new(Box::new(timestamp)));
+
+        overlays
     }
 }
 
@@ -568,11 +564,32 @@ struct State {
 }
 
 struct ThumbnailOverlay<'a, Renderer: image::Renderer> {
-    position: iced::Point,
-    content_bounds: iced::Rectangle,
+    layout: Layout,
+    window: Size,
     image: &'a Renderer::Handle,
-    image_size: iced::Size,
-    cursor_position: iced::Point,
+}
+
+impl<'a, Renderer: image::Renderer> ThumbnailOverlay<'a, Renderer> {
+    fn new(
+        image: &'a Renderer::Handle,
+        size: Size,
+        position: Point,
+        cursor: Point,
+        root: Rectangle,
+        window: Size,
+    ) -> Self {
+        let translation = position - root.position();
+        let position =
+            Point::new(cursor.x - size.width / 2.0, position.y - size.height - 30.0) + translation;
+
+        let layout = Layout::new(size).move_to(position);
+
+        Self {
+            layout,
+            window,
+            image,
+        }
+    }
 }
 
 impl<'a, Message, Theme, Renderer> advanced::Overlay<Message, Theme, Renderer>
@@ -580,112 +597,115 @@ impl<'a, Message, Theme, Renderer> advanced::Overlay<Message, Theme, Renderer>
 where
     Renderer: image::Renderer + advanced::Renderer,
 {
-    fn layout(&mut self, _renderer: &Renderer, _bounds: iced::Size) -> layout::Node {
-        let translation = self.position - self.content_bounds.position();
-        let position = iced::Vector::new(
-            self.cursor_position.x - self.image_size.width / 2.0,
-            self.position.y - self.image_size.height - 30.0,
-        ) + translation;
-
-        layout::Node::new(self.image_size).translate(position)
-    }
-
     fn draw(
         &self,
         renderer: &mut Renderer,
         _theme: &Theme,
         _style: &advanced::renderer::Style,
-        layout: layout::Layout<'_>,
         _cursor: advanced::mouse::Cursor,
     ) {
-        renderer.fill_quad(
-            advanced::renderer::Quad {
-                bounds: layout.bounds().expand(2.0),
-                border: iced::Border::default().rounded(3.0),
-                shadow: iced::Shadow {
-                    color: iced::Color::BLACK.scale_alpha(1.2),
-                    offset: iced::Vector::new(0.0, 1.0),
-                    blur_radius: 20.0,
+        renderer.with_layer(Rectangle::with_size(self.window), |renderer| {
+            renderer.fill_quad(
+                advanced::renderer::Quad {
+                    bounds: self.layout.bounds().expand(2.0),
+                    border: iced::Border::default().rounded(3.0),
+                    shadow: iced::Shadow {
+                        color: iced::Color::BLACK.scale_alpha(1.2),
+                        offset: iced::Vector::new(0.0, 1.0),
+                        blur_radius: 20.0,
+                    },
+                    snap: false,
                 },
-                snap: false,
-            },
-            iced::Background::Color(iced::Color::WHITE.scale_alpha(0.5)),
-        );
+                iced::Background::Color(iced::Color::WHITE.scale_alpha(0.5)),
+            );
 
-        let image = image::Image {
-            handle: self.image.clone(),
-            filter_method: image::FilterMethod::default(),
-            rotation: iced::Radians(0.0),
-            opacity: 1.0,
-            border_radius: Radius::from(5),
-        };
+            let image = image::Image {
+                handle: self.image.clone(),
+                filter_method: image::FilterMethod::default(),
+                rotation: iced::Radians(0.0),
+                opacity: 1.0,
+                border_radius: Radius::from(5),
+            };
 
-        renderer.draw_image(image, layout.bounds(), layout.bounds());
+            renderer.draw_image(image, self.layout.bounds(), self.layout.bounds());
+        });
     }
 }
 
-struct TimestampOverlay<Renderer>
-where
-    Renderer: text::Renderer,
-{
-    position: iced::Point,
-    content_bounds: iced::Rectangle,
-    size: iced::Size,
+struct TimestampOverlay {
+    layout: Layout,
     timestamp: String,
-    cursor_position: iced::Point,
-    font: Renderer::Font,
+    font: Font,
+    size: Size,
+    window: Size,
 }
 
-impl<Message, Theme, Renderer> advanced::Overlay<Message, Theme, Renderer>
-    for TimestampOverlay<Renderer>
+impl TimestampOverlay {
+    fn new(
+        timestamp: String,
+        font: Font,
+        position: Point,
+        cursor: Point,
+        size: Size,
+        root: Rectangle,
+        window: Size,
+    ) -> Self {
+        let translation = position - root.position();
+        let position =
+            Point::new(cursor.x - size.width / 2.0, position.y - size.height - 5.0) + translation;
+
+        let layout = Layout::new(size).move_to(position);
+
+        Self {
+            layout,
+            timestamp,
+            font,
+            size,
+            window,
+        }
+    }
+}
+
+impl<Message, Theme, Renderer> advanced::Overlay<Message, Theme, Renderer> for TimestampOverlay
 where
     Renderer: text::Renderer,
 {
-    fn layout(&mut self, _renderer: &Renderer, _bounds: iced::Size) -> layout::Node {
-        let translation = self.position - self.content_bounds.position();
-        let position = iced::Vector::new(
-            self.cursor_position.x - self.size.width / 2.0,
-            self.position.y - self.size.height - 5.0,
-        ) + translation;
-
-        layout::Node::new(self.size).translate(position)
-    }
-
     fn draw(
         &self,
         renderer: &mut Renderer,
         _theme: &Theme,
         _style: &advanced::renderer::Style,
-        layout: layout::Layout<'_>,
         _cursor: advanced::mouse::Cursor,
     ) {
-        renderer.fill_quad(
-            advanced::renderer::Quad {
-                bounds: layout.bounds(),
-                border: iced::Border::default().rounded(3.0),
-                shadow: Default::default(),
-                snap: false,
-            },
-            iced::Background::Color(iced::Color::BLACK.scale_alpha(0.9)),
-        );
+        renderer.with_layer(Rectangle::with_size(self.window), |renderer| {
+            renderer.fill_quad(
+                advanced::renderer::Quad {
+                    bounds: self.layout.bounds(),
+                    border: iced::Border::default().rounded(3.0),
+                    shadow: Default::default(),
+                    snap: false,
+                },
+                iced::Background::Color(iced::Color::BLACK.scale_alpha(0.9)),
+            );
 
-        renderer.fill_text(
-            text::Text {
-                content: self.timestamp.clone(),
-                bounds: self.size,
-                size: 13.into(),
-                line_height: Default::default(),
-                font: self.font,
-                align_x: iced::Alignment::Center.into(),
-                align_y: iced::Alignment::Center.into(),
-                shaping: text::Shaping::Basic,
-                wrapping: text::Wrapping::None,
-                ellipsis: text::Ellipsis::None,
-                hint_factor: renderer.hint_factor(),
-            },
-            layout.bounds().center() + iced::Vector::new(0.0, 1.5),
-            iced::Color::from_rgb8(210, 210, 210),
-            layout.bounds(),
-        );
+            renderer.fill_text(
+                text::Text {
+                    content: self.timestamp.clone(),
+                    bounds: self.size,
+                    size: 13.into(),
+                    line_height: Default::default(),
+                    font: self.font,
+                    align_x: iced::Alignment::Center.into(),
+                    align_y: iced::Alignment::Center.into(),
+                    shaping: text::Shaping::Basic,
+                    wrapping: text::Wrapping::None,
+                    ellipsis: text::Ellipsis::None,
+                    hint_factor: renderer.hint_factor(),
+                },
+                self.layout.bounds().center(),
+                iced::Color::from_rgb8(210, 210, 210),
+                self.layout.bounds(),
+            );
+        });
     }
 }

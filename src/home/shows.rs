@@ -1,10 +1,10 @@
 use super::{HomeMessage, Layout, PageKind, ShowItem, ViewMessage};
-use crate::Element;
-use crate::utils::Scroll;
+use crate::Widget;
+use crate::utils::{Scroll, scroll_to};
 use iced::{
     Length, Padding, Task,
     time::Instant,
-    widget::{self, column, container, grid, operation, scrollable},
+    widget::{self, column, container, grid, scrollable},
 };
 use registry::models::{ItemId, ShowId};
 
@@ -15,7 +15,7 @@ pub enum TvShowsMessage {
     Add(ShowId),
     Details(ShowId),
     Play(ShowId),
-    Scroll(scrollable::Viewport),
+    Scroll(scrollable::Scroll),
 }
 
 #[derive(Debug, Clone)]
@@ -26,7 +26,7 @@ pub struct TvShows {
 impl TvShows {
     pub fn boot() -> (Self, Task<TvShowsMessage>) {
         let (new, id) = Self::new();
-        let scroll = operation::scroll_to(id, scrollable::AbsoluteOffset::<f32>::default());
+        let scroll = scroll_to(id, scrollable::AbsoluteOffset::<f32>::default());
 
         (new, scroll)
     }
@@ -61,8 +61,8 @@ impl TvShows {
 
                 Some(msg)
             }
-            TvShowsMessage::Scroll(view) => {
-                self.scroll.offset = view.absolute_offset();
+            TvShowsMessage::Scroll(scroll) => {
+                self.scroll.offset = scroll.destination().absolute_offset();
 
                 None
             }
@@ -70,14 +70,14 @@ impl TvShows {
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {
-        operation::scroll_to(self.scroll.id.clone(), self.scroll.offset)
+        scroll_to(self.scroll.id.clone(), self.scroll.offset)
     }
 
     fn list<'a>(
         &self,
         now: Instant,
         shows: impl Iterator<Item = &'a ShowItem>,
-    ) -> Element<'a, TvShowsMessage> {
+    ) -> impl Widget<TvShowsMessage> + 'a {
         let content = shows.map(|show| {
             show.list(
                 now,
@@ -99,14 +99,14 @@ impl TvShows {
             .id(self.scroll.id.clone())
             .on_scroll(TvShowsMessage::Scroll);
 
-        content.into()
+        content
     }
 
     fn compact<'a>(
         &self,
         now: Instant,
         shows: impl Iterator<Item = &'a ShowItem>,
-    ) -> Element<'a, TvShowsMessage> {
+    ) -> impl Widget<TvShowsMessage> + 'a {
         let content = shows.map(|show| {
             show.compact(
                 now,
@@ -128,14 +128,14 @@ impl TvShows {
             .id(self.scroll.id.clone())
             .on_scroll(TvShowsMessage::Scroll);
 
-        content.into()
+        content
     }
 
     fn grid<'a>(
         &self,
         now: Instant,
         shows: impl Iterator<Item = &'a ShowItem>,
-    ) -> Element<'a, TvShowsMessage> {
+    ) -> impl Widget<TvShowsMessage> + 'a {
         let content = shows.map(|show| {
             show.card(
                 now,
@@ -158,7 +158,7 @@ impl TvShows {
             .id(self.scroll.id.clone())
             .on_scroll(TvShowsMessage::Scroll);
 
-        content.into()
+        content
     }
 
     pub fn view<'a>(
@@ -166,11 +166,11 @@ impl TvShows {
         now: Instant,
         layout: Layout,
         shows: impl Iterator<Item = &'a ShowItem>,
-    ) -> Element<'a, TvShowsMessage> {
+    ) -> impl Widget<TvShowsMessage> + 'a {
         match layout {
-            Layout::Grid => self.grid(now, shows),
-            Layout::List => self.list(now, shows),
-            Layout::Compact => self.compact(now, shows),
+            Layout::Grid => self.grid(now, shows).boxed(),
+            Layout::List => self.list(now, shows).boxed(),
+            Layout::Compact => self.compact(now, shows).boxed(),
         }
     }
 }

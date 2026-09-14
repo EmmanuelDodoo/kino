@@ -260,16 +260,24 @@ pub mod text {
         fn style(&self, item: &Self::Class<'_>) -> Style {
             item(self)
         }
+
+        fn selection(&self) -> Color {
+            self.schema().background.strong.color
+        }
     }
 
     /// The default text styling; color is inherited.
     pub fn default(_theme: &Theme) -> Style {
-        Style { color: None }
+        Style {
+            color: None,
+            selection: None,
+        }
     }
 
     fn style(pair: Pair) -> Style {
         Style {
             color: Some(pair.color),
+            selection: None,
         }
     }
 
@@ -634,6 +642,10 @@ pub mod checkbox {
 
         fn style(&self, class: &Self::Class<'_>, status: Status) -> Style {
             class(self, status)
+        }
+
+        fn selection(&self) -> Color {
+            self.schema().background.strong.color
         }
     }
 
@@ -1052,30 +1064,56 @@ pub mod table {
 
 pub mod markdown {
     use super::*;
+    use iced::advanced::text::highlighter;
     use widget::markdown::*;
 
     impl Catalog for Theme {
-        fn code_block<'a>() -> <Self as widget::container::Catalog>::Class<'a> {
-            Box::new(container::nb)
+        fn id(&self) -> &str {
+            self.name()
         }
-    }
 
-    impl From<&Theme> for Style {
-        fn from(value: &Theme) -> Self {
-            let schema = value.schema();
+        fn link_color(&self) -> Color {
+            self.schema().primary.base.color
+        }
 
-            Self {
-                font: iced::Font::default(),
-                inline_code_padding: iced::padding::horizontal(4).vertical(2),
-                inline_code_highlight: Highlight {
-                    background: schema.primary.weak.color.scale_alpha(0.5).into(),
-                    border: iced::border::rounded(schema.radii.boxes),
+        fn code(&self) -> InlineCode {
+            let schema = self.schema();
+
+            let pair = schema.neutral.weak;
+
+            InlineCode {
+                padding: iced::padding::horizontal(4).vertical(2),
+                highlight: Highlight {
+                    background: pair.color.into(),
+                    border: border::rounded(schema.radii.boxes),
                 },
-                inline_code_color: schema.background.base.text,
-                inline_code_font: iced::Font::MONOSPACE,
-                code_block_font: iced::Font::MONOSPACE,
-                link_color: schema.primary.base.color,
+                color: pair.text,
             }
+        }
+
+        fn code_block<'a>() -> <Self as widget::container::Catalog>::Class<'a> {
+            Box::new(|theme| {
+                container::ns(theme).border(border::rounded(theme.schema().radii.boxes))
+            })
+        }
+
+        fn quote<'a>() -> <Self as widget::container::Catalog>::Class<'a> {
+            Box::new(|theme| {
+                let schema = theme.schema();
+
+                let pair = schema.neutral.weak;
+
+                widget::container::Style {
+                    text_color: Some(pair.text),
+                    background: Some(pair.color.into()),
+                    border: border::rounded(schema.radii.boxes),
+                    ..widget::container::Style::default()
+                }
+            })
+        }
+
+        fn highlighter(&self) -> &dyn highlighter::Highlighter<iced::Code, Self> {
+            &Theme::highlight
         }
     }
 }
@@ -1228,6 +1266,10 @@ pub mod radio {
 
         fn style(&self, class: &Self::Class<'_>, status: Status) -> Style {
             class(self, status)
+        }
+
+        fn selection(&self) -> Color {
+            self.schema().background.strong.color
         }
     }
 
@@ -1466,6 +1508,10 @@ pub mod toggler {
 
         fn style(&self, class: &Self::Class<'_>, status: Status) -> Style {
             class(self, status)
+        }
+
+        fn selection(&self) -> Color {
+            self.schema().background.strong.color
         }
     }
 

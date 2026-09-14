@@ -1,12 +1,12 @@
 use super::*;
-use crate::Element;
 use crate::theme::{self, Theme};
 use crate::utils::{
     cancel_btn, empty, icons, icons::*, modal_container, path_container, picklist_handle, save_btn,
     toggler, tooltip, trim_path, typo::*,
 };
+use crate::{Element, Widget};
 use registry::models::collection::{
-    CollectionView, ItemId,
+    CollectionView,
     triggers::{self, Comparison, DeleteTrigger, InsertTrigger},
 };
 
@@ -17,14 +17,14 @@ use iced::{
     time::Instant,
     widget::{
         button, center, checkbox, column, container, grid, pick_list, radio, row, rule, scrollable,
-        space, table, text, text_editor, text_input, tooltip as tp,
+        space, table, text, text_editor, text_input,
     },
 };
 use widgets::expandable;
 
 const PADDING_5: Padding = Padding::new(5.0);
 
-pub fn draw_config(config: &CollectionConfig) -> Element<'_, HomeMessage> {
+pub fn draw_config(config: &CollectionConfig) -> impl Widget<HomeMessage> {
     let width = 550;
     let height = 550;
     let padding = Padding::from([6, 6]);
@@ -33,11 +33,11 @@ pub fn draw_config(config: &CollectionConfig) -> Element<'_, HomeMessage> {
     let icon_width = 40.0;
 
     fn icon_btn<'a>(
-        content: impl Into<Element<'a, HomeMessage>>,
+        content: impl Widget<HomeMessage> + 'a,
         selected: bool,
         message: ConfigMessage,
         label: &'a str,
-    ) -> Element<'a, HomeMessage> {
+    ) -> impl Widget<HomeMessage> + 'a {
         tooltip(
             button(content)
                 .padding([0, 0])
@@ -50,9 +50,7 @@ pub fn draw_config(config: &CollectionConfig) -> Element<'_, HomeMessage> {
                     }
                 }),
             label,
-            tp::Position::Top,
         )
-        .into()
     }
 
     let name = {
@@ -177,27 +175,22 @@ pub fn draw_config(config: &CollectionConfig) -> Element<'_, HomeMessage> {
 
     let content = column!(name, description, view, icons, space::vertical(), actions).spacing(16);
 
-    modal_container(content).width(width).height(height).into()
+    modal_container(content).width(width).height(height)
 }
 
-pub fn draw_search<'a, F: Fn(ItemId) -> HomeMessage + Clone>(
+pub fn draw_search<'a>(
     state: &'a SearchState,
-    primary: F,
+    collection: Option<CollectionId>,
     theme: &Theme,
     set_play: bool,
-) -> Element<'a, HomeMessage> {
-    let items = state.items.iter().map(|item| {
-        item.view(
-            theme,
-            HomeMessage::Play,
-            primary.clone(),
-            |_| HomeMessage::None,
-            set_play,
-        )
-    });
+) -> impl Widget<HomeMessage> + 'a {
+    let items = state
+        .items
+        .iter()
+        .map(|item| item.view(theme, collection, set_play).boxed());
 
     let input = {
-        let filter: Option<Element<'_, HomeMessage>> = state.filter.map(|filter| {
+        let filter = state.filter.map(|filter| {
             let content = row!(medium(filter.to_str()), icon(CANCEL))
                 .align_y(Vertical::Center)
                 .spacing(4.0);
@@ -205,7 +198,6 @@ pub fn draw_search<'a, F: Fn(ItemId) -> HomeMessage + Clone>(
             button(content)
                 .on_press(HomeMessage::SearchMessage(SearchMessage::ClearFilter))
                 .style(theme::button::text_primary)
-                .into()
         });
 
         let size = H6;
@@ -226,17 +218,16 @@ pub fn draw_search<'a, F: Fn(ItemId) -> HomeMessage + Clone>(
         .padding([8, 8])
         .width(Length::Fit.max(550))
         .height(Length::Shrink)
-        .into()
 }
 
 pub fn draw_collection_add<'a>(
     state: &'a CollectionAddState,
     collections: impl Iterator<Item = &'a SimpleCollection>,
     is_empty: bool,
-) -> Element<'a, HomeMessage> {
+) -> impl Widget<HomeMessage> + 'a {
     let title = h6("Collections");
 
-    fn btn(collection: &SimpleCollection, selected: bool) -> Element<'_, HomeMessage> {
+    fn btn(collection: &SimpleCollection, selected: bool) -> impl Widget<HomeMessage> {
         let size = P;
         let unicode = Icon::new(collection.icon).unicode();
         let icon = icons::icon(unicode).size(size);
@@ -265,7 +256,6 @@ pub fn draw_collection_add<'a>(
                 theme::button::text(theme, status)
             }
         })
-        .into()
     }
 
     let collections = column(
@@ -310,10 +300,13 @@ pub fn draw_collection_add<'a>(
         .spacing(24)
         .align_x(Horizontal::Center);
 
-    modal_container(content).width(Length::Fit.max(400)).into()
+    modal_container(content).width(Length::Fit.max(400))
 }
 
-pub fn draw_delete_confirm<'a>(name: &'a str, message: HomeMessage) -> Element<'a, HomeMessage> {
+pub fn draw_delete_confirm<'a>(
+    name: &'a str,
+    message: HomeMessage,
+) -> impl Widget<HomeMessage> + 'a {
     let title = h6("Confirm Deletion");
 
     let body = sized_medium(format!("Are you sure you want to delete \"{name}\""), P);
@@ -332,14 +325,14 @@ pub fn draw_delete_confirm<'a>(name: &'a str, message: HomeMessage) -> Element<'
         .spacing(40)
         .align_x(Horizontal::Center);
 
-    modal_container(content).width(Length::Fit.max(500)).into()
+    modal_container(content).width(Length::Fit.max(500))
 }
 
 pub fn draw_collection_triggers<'a>(
     view_inserts: bool,
     itriggers: &'a [(bool, InsertTrigger, bool, String, String)],
     dtriggers: &'a [(bool, DeleteTrigger, bool, String, String)],
-) -> Element<'a, HomeMessage> {
+) -> impl Widget<HomeMessage> + 'a {
     let title = h6("Collection Rules");
     let text_size = P;
     let input_padding = [3.5, 5.0];
@@ -348,7 +341,7 @@ pub fn draw_collection_triggers<'a>(
         sized_medium(label, P)
     }
 
-    let content: Element<'_, TriggerMessage> = {
+    let content = {
         let tabs = {
             let pop = {
                 let text = "Auto-Populate";
@@ -428,20 +421,19 @@ pub fn draw_collection_triggers<'a>(
                 draw_insert_trigger(*open, trigger, roe, last, release, text_size, input_padding)
             });
 
-            scrollable(column(triggers).spacing(12).padding(6))
+            scrollable(column(triggers).spacing(12).padding(6)).boxed()
         } else {
             let triggers = dtriggers.iter().map(|(open, trigger, roe, last, release)| {
                 draw_delete_trigger(*open, trigger, roe, last, release, text_size, input_padding)
             });
 
-            scrollable(column(triggers).spacing(12).padding(6))
+            scrollable(column(triggers).spacing(12).padding(6)).boxed()
         };
 
         column!(tabs, new, triggers)
             .height(Length::Fill)
             .spacing(12)
             .align_x(Horizontal::Center)
-            .into()
     };
 
     let actions = {
@@ -460,7 +452,6 @@ pub fn draw_collection_triggers<'a>(
         .padding([16, 16])
         .width(700)
         .height(700)
-        .into()
 }
 
 pub fn draw_insert_trigger<'a>(
@@ -471,7 +462,7 @@ pub fn draw_insert_trigger<'a>(
     release: &'a str,
     text_size: f32,
     input_padding: [f32; 2],
-) -> Element<'a, TriggerMessage> {
+) -> impl Widget<TriggerMessage> + 'a {
     let id = trigger.id;
     let width = 200;
     let padding = [10, 12];
@@ -571,7 +562,7 @@ pub fn draw_insert_trigger<'a>(
             .on_press(TriggerMessage::GenerateDelete(id))
     };
 
-    let cond: Element<'_, LogicMessage> = {
+    let cond = {
         let title = sized_medium("Conditions", text_size);
         let size = text_size / RATIO;
         let pick_padding = [2, 5];
@@ -863,7 +854,6 @@ pub fn draw_insert_trigger<'a>(
         )
         .spacing(4.0)
         .align_x(Horizontal::Center)
-        .into()
     };
 
     let content = column!(
@@ -885,7 +875,8 @@ pub fn draw_insert_trigger<'a>(
     let content = container(content)
         .style(theme::container::bw)
         .padding(padding);
-    content.into()
+
+    content
 }
 
 pub fn draw_delete_trigger<'a>(
@@ -896,7 +887,7 @@ pub fn draw_delete_trigger<'a>(
     release: &'a str,
     text_size: f32,
     input_padding: [f32; 2],
-) -> Element<'a, TriggerMessage> {
+) -> impl Widget<TriggerMessage> + 'a {
     let id = trigger.id;
     let width = 200;
     let padding = [10, 12];
@@ -987,7 +978,7 @@ pub fn draw_delete_trigger<'a>(
         row!(label, space::horizontal(), toggle).align_y(Vertical::Center)
     };
 
-    let cond: Element<'_, LogicMessage> = {
+    let cond = {
         let title = sized_medium("Conditions", text_size);
         let size = text_size / RATIO;
         let pick_padding = [2, 5];
@@ -1279,7 +1270,6 @@ pub fn draw_delete_trigger<'a>(
         )
         .spacing(4.0)
         .align_x(Horizontal::Center)
-        .into()
     };
 
     let content = column!(
@@ -1300,10 +1290,11 @@ pub fn draw_delete_trigger<'a>(
     let content = container(content)
         .style(theme::container::bw)
         .padding(padding);
-    content.into()
+
+    content
 }
 
-pub fn draw_selection<'a>(items: usize) -> Element<'a, HomeMessage> {
+pub fn draw_selection<'a>(items: usize) -> impl Widget<HomeMessage> + 'a {
     let dimensions = 76;
 
     let play = button(icons::icon(PLAY).size(40).center())
@@ -1336,7 +1327,7 @@ pub fn draw_selection<'a>(items: usize) -> Element<'a, HomeMessage> {
         .spacing(4.0)
         .align_y(Vertical::Center);
 
-    let content: Element<'_, SelectionMessage> = container(content)
+    let content = container(content)
         .align_y(Vertical::Center)
         .align_x(Horizontal::Center)
         .padding([40, 20])
@@ -1350,13 +1341,12 @@ pub fn draw_selection<'a>(items: usize) -> Element<'a, HomeMessage> {
                 background,
                 ..default
             }
-        })
-        .into();
+        });
 
     content.map(HomeMessage::Selection)
 }
 
-pub fn draw_wishlist<'a>(state: &'a WishNewState) -> Element<'a, HomeMessage> {
+pub fn draw_wishlist<'a>(state: &'a WishNewState) -> impl Widget<HomeMessage> + 'a {
     let width = 550;
     let height = 325;
     let size = P;
@@ -1409,7 +1399,7 @@ pub fn draw_wishlist<'a>(state: &'a WishNewState) -> Element<'a, HomeMessage> {
                 row!(label, input)
                     .spacing(12.0)
                     .align_y(Vertical::Center)
-                    .into(),
+                    .boxed(),
             )
         }
         WishKindSelection::Episode => {
@@ -1453,7 +1443,7 @@ pub fn draw_wishlist<'a>(state: &'a WishNewState) -> Element<'a, HomeMessage> {
                 row!(season, episode)
                     .spacing(40)
                     .align_y(Vertical::Center)
-                    .into(),
+                    .boxed(),
             )
         }
     };
@@ -1534,15 +1524,13 @@ pub fn draw_wishlist<'a>(state: &'a WishNewState) -> Element<'a, HomeMessage> {
     modal_container(content)
         .width(width)
         .height(Length::Fit.max(height))
-        .into()
 }
 
-pub fn draw_wish<'a>(wish: &'a WishThumbnail, now: Instant) -> Element<'a, HomeMessage> {
+pub fn draw_wish<'a>(wish: &'a WishThumbnail, now: Instant) -> impl Widget<HomeMessage> + 'a {
     modal_container(wish.modal(now).map(HomeMessage::Wishlist))
         .width(450)
         .padding([8, 12])
         .align_y(Vertical::Top)
-        .into()
 }
 
 pub fn draw_movie_edit<'a>(
@@ -1551,7 +1539,7 @@ pub fn draw_movie_edit<'a>(
     audio: &'a [Audio],
     subs: &'a [Subtitle],
     dirs: impl Iterator<Item = &'a Directory>,
-) -> Element<'a, HomeMessage> {
+) -> impl Widget<HomeMessage> + 'a {
     let name = media_name(&state.placeholder, state.name(), MovieEditMessage::Name);
 
     let overview = media_overview(&state.overview, MovieEditMessage::Overview);
@@ -1619,12 +1607,11 @@ pub fn draw_movie_edit<'a>(
 
     let path = media_path(&state.path, MovieEditMessage::PickPath);
 
-    let content: Element<'_, MovieEditMessage> = column!(
+    let content = column!(
         name, overview, ratings, watched, archive, videos, audio, subtitles, source, source_id,
         poster, backdrop, dir, path, refetch, remove,
     )
-    .spacing(24)
-    .into();
+    .spacing(24);
 
     media_layout(
         content.map(HomeMessage::MovieEdit),
@@ -1635,7 +1622,7 @@ pub fn draw_movie_edit<'a>(
 pub fn draw_show_edit<'a>(
     state: &'a ShowEditState,
     dirs: impl Iterator<Item = &'a Directory>,
-) -> Element<'a, HomeMessage> {
+) -> impl Widget<HomeMessage> + 'a {
     let name = media_name(&state.placeholder, state.name(), ShowEditMessage::Name);
 
     let overview = media_overview(&state.overview, ShowEditMessage::Overview);
@@ -1678,12 +1665,11 @@ pub fn draw_show_edit<'a>(
 
     let path = media_path(&state.path, ShowEditMessage::PickPath);
 
-    let content: Element<'_, ShowEditMessage> = column!(
+    let content = column!(
         name, overview, ratings, watched, archive, source, source_id, poster, backdrop, dir, path,
         refetch, remove,
     )
-    .spacing(24)
-    .into();
+    .spacing(24);
 
     media_layout(
         content.map(HomeMessage::ShowEdit),
@@ -1691,7 +1677,7 @@ pub fn draw_show_edit<'a>(
     )
 }
 
-pub fn draw_season_edit<'a>(state: &'a SeasonEditState) -> Element<'a, HomeMessage> {
+pub fn draw_season_edit<'a>(state: &'a SeasonEditState) -> impl Widget<HomeMessage> + 'a {
     let name = media_name(&state.placeholder, state.name(), SeasonEditMessage::Name);
 
     let overview = media_overview(&state.overview, SeasonEditMessage::Overview);
@@ -1722,12 +1708,11 @@ pub fn draw_season_edit<'a>(state: &'a SeasonEditState) -> Element<'a, HomeMessa
 
     let path = media_path(&state.path, SeasonEditMessage::PickPath);
 
-    let content: Element<'_, SeasonEditMessage> = column!(
+    let content = column!(
         name, overview, ratings, watched, archive, source, source_id, poster, dir, path, refetch,
         remove
     )
-    .spacing(24)
-    .into();
+    .spacing(24);
 
     media_layout(
         content.map(HomeMessage::SeasonEdit),
@@ -1740,7 +1725,7 @@ pub fn draw_episode_edit<'a>(
     videos: &'a [VideoInfo],
     audio: &'a [Audio],
     subs: &'a [Subtitle],
-) -> Element<'a, HomeMessage> {
+) -> impl Widget<HomeMessage> + 'a {
     let name = media_name(&state.placeholder, state.name(), EpisodeEditMessage::Name);
 
     let overview = media_overview(&state.overview, EpisodeEditMessage::Overview);
@@ -1796,12 +1781,11 @@ pub fn draw_episode_edit<'a>(
         EpisodeEditMessage::PickPoster,
     );
 
-    let content: Element<'_, EpisodeEditMessage> = column!(
+    let content = column!(
         name, overview, ratings, watched, archive, videos, audio, subtitles, source, source_id,
         poster, dir, path, refetch, remove
     )
-    .spacing(24)
-    .into();
+    .spacing(24);
 
     media_layout(
         content.map(HomeMessage::EpisodeEdit),
@@ -1815,7 +1799,7 @@ fn draw_videos<'a, Message: 'a + Clone, F>(
     selected: Option<VideoInfoId>,
     on_select: F,
     on_expand: impl Fn(bool) -> Message + 'a,
-) -> Option<Element<'a, Message>>
+) -> Option<impl Widget<Message> + 'a>
 where
     F: Fn(VideoInfoId) -> Message + 'a + Clone,
 {
@@ -1901,8 +1885,7 @@ where
             .width(Length::Fill)
             .expanded(expanded)
             .on_expand(on_expand)
-            .spacing(0)
-            .into(),
+            .spacing(0),
     )
 }
 
@@ -1912,7 +1895,7 @@ fn draw_audio<'a, Message: 'a + Clone, F>(
     selected: Option<AudioId>,
     on_select: F,
     on_expand: impl Fn(bool) -> Message + 'a,
-) -> Option<Element<'a, Message>>
+) -> Option<impl Widget<Message> + 'a>
 where
     F: Fn(AudioId) -> Message + 'a + Clone,
 {
@@ -2014,8 +1997,7 @@ where
             .width(Length::Fill)
             .expanded(expanded)
             .on_expand(on_expand)
-            .spacing(0)
-            .into(),
+            .spacing(0),
     )
 }
 
@@ -2026,7 +2008,7 @@ fn draw_subs<'a, Message: 'a + Clone, F>(
     on_select: F,
     on_delete: impl Fn(SubtitleId) -> Message + 'a,
     on_expand: impl Fn(bool) -> Message + 'a,
-) -> Option<Element<'a, Message>>
+) -> Option<impl Widget<Message> + 'a>
 where
     F: Fn(SubtitleId) -> Message + 'a + Clone,
 {
@@ -2087,11 +2069,12 @@ where
 
     let delete = table::column(empty(), |sub: &Subtitle| match &sub.kind {
         registry::models::SubtitleKind::Embedded => None,
-        registry::models::SubtitleKind::Loaded { .. } => Some(Element::from(
+        registry::models::SubtitleKind::Loaded { .. } => Some(
             icons::text_button(icons::CANCEL)
                 .padding(0)
-                .on_press(on_delete(sub.id)),
-        )),
+                .on_press(on_delete(sub.id))
+                .boxed(),
+        ),
     })
     .align_y(Vertical::Center);
 
@@ -2102,8 +2085,7 @@ where
             .width(Length::Fill)
             .expanded(expanded)
             .on_expand(on_expand)
-            .spacing(0)
-            .into(),
+            .spacing(0),
     )
 }
 
@@ -2115,7 +2097,7 @@ fn media_name<'a, Message: 'a + Clone>(
     placeholder: &'a str,
     value: &'a str,
     on_input: impl Fn(String) -> Message + 'a,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let label = media_label("Name");
 
     let input = text_input(placeholder, value)
@@ -2126,13 +2108,13 @@ fn media_name<'a, Message: 'a + Clone>(
         .style(theme::text_input::default)
         .width(Length::Fill);
 
-    column!(label, input).spacing(3).into()
+    column!(label, input).spacing(3)
 }
 
 fn media_overview<'a, Message: 'a + Clone>(
     content: &'a text_editor::Content,
     on_edit: impl Fn(text_editor::Action) -> Message + 'a,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let label = media_label("Overview");
 
     let content = text_editor(content)
@@ -2141,13 +2123,13 @@ fn media_overview<'a, Message: 'a + Clone>(
         .font(regular_font())
         .on_action(on_edit);
 
-    column!(label, content).spacing(3).into()
+    column!(label, content).spacing(3)
 }
 
 fn media_rating<'a, Message: 'a + Clone>(
     rating: &'a str,
     on_input: impl Fn(String) -> Message + 'a,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let label = media_label("Rating: ");
 
     let content = {
@@ -2164,28 +2146,24 @@ fn media_rating<'a, Message: 'a + Clone>(
         row!(value, extra).spacing(2.0).align_y(Vertical::Center)
     };
 
-    row!(label, space::horizontal(), content)
-        .align_y(Vertical::Center)
-        .into()
+    row!(label, space::horizontal(), content).align_y(Vertical::Center)
 }
 
 fn media_mark<'a, Message: 'a + Clone>(
     watched: bool,
     on_toggle: impl Fn(bool) -> Message + 'a,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let label = media_label("Mark as Watched");
 
     let content = checkbox(watched).size(P).on_toggle(on_toggle);
 
-    row!(label, space::horizontal(), content)
-        .align_y(Vertical::Center)
-        .into()
+    row!(label, space::horizontal(), content).align_y(Vertical::Center)
 }
 
 fn media_archive<'a, Message: 'a + Clone>(
     archive: bool,
     on_toggle: impl Fn(bool) -> Message + 'a,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let label = media_label("Archive");
     let help = help(
         "Preserve entries for media that has been archived, compressed, or moved elsewhere. Archived media remains in your library but cannot be played until it becomes available again.",
@@ -2195,20 +2173,18 @@ fn media_archive<'a, Message: 'a + Clone>(
 
     let content = toggler(archive).size(P).on_toggle(on_toggle);
 
-    row!(label, space::horizontal(), content)
-        .align_y(Vertical::Center)
-        .into()
+    row!(label, space::horizontal(), content).align_y(Vertical::Center)
 }
 
 fn media_source<'a, Message: 'a + Clone>(
     source: &'a SourceSet,
     on_select: Option<impl Fn(SourceSet) -> Message + 'a>,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let size = H7;
     let label = media_label("Source:");
     let handle = picklist_handle(size);
 
-    let source: Element<'_, Message> = match on_select {
+    let source = match on_select {
         Some(on_select) => pick_list(Some(source), SourceSet::VARIANTS, |source| {
             source.to_str().to_owned()
         })
@@ -2218,21 +2194,20 @@ fn media_source<'a, Message: 'a + Clone>(
         .handle(handle)
         .padding([5, 10])
         .text_size(size)
-        .into(),
-        None => sized_medium(source.to_str(), H7).into(),
+        .boxed(),
+        None => sized_medium(source.to_str(), H7).boxed(),
     };
 
     row!(label, space::horizontal(), source)
         .spacing(40.0)
         .align_y(Vertical::Center)
-        .into()
 }
 
 fn media_source_id<'a, Message: 'a + Clone>(
     source: SourceSet,
     id: &'a str,
     on_input: impl Fn(String) -> Message + 'a,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let source_id = match source {
         SourceSet::Tmdb => {
             let label = media_label("Source Id (optional):");
@@ -2251,13 +2226,13 @@ fn media_source_id<'a, Message: 'a + Clone>(
         SourceSet::None => None,
     };
 
-    source_id.into()
+    source_id
 }
 
 fn media_icon_btn<'a, Message: 'a + Clone>(
     codepoint: char,
     label: &'a str,
-) -> button::Button<'a, Message, Theme> {
+) -> button::Button<'a, Message, impl Widget<Message> + 'a, Theme> {
     let size = H7;
 
     let refetch = row!(icon(codepoint).size(size), sized_medium(label, size))
@@ -2271,11 +2246,11 @@ fn media_image<'a, Message: 'a + Clone>(
     label: &'a str,
     path: Option<&'a std::path::Path>,
     on_press: Message,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let size = H7;
     let label = media_label(label);
 
-    let content: Element<'_, Message> = match path {
+    let content = match path {
         Some(path) => {
             let path = trim_path(path, 3);
             let path = path_container(path, size, true);
@@ -2285,7 +2260,7 @@ fn media_image<'a, Message: 'a + Clone>(
             row!(redo, path)
                 .spacing(3.0)
                 .align_y(Vertical::Center)
-                .into()
+                .boxed()
         }
         None => {
             let upload = row!(icon(UPLOAD).size(size), sized_medium("Upload", size))
@@ -2295,25 +2270,21 @@ fn media_image<'a, Message: 'a + Clone>(
             button(upload)
                 .style(theme::button::subtle)
                 .on_press(on_press)
-                .into()
+                .boxed()
         }
     };
 
-    row!(label, space::horizontal(), content)
-        .align_y(Vertical::Center)
-        .into()
+    row!(label, space::horizontal(), content).align_y(Vertical::Center)
 }
 
-fn media_dir<'a, Message: 'a>(path: &'a std::path::Path) -> Element<'a, Message> {
+fn media_dir<'a, Message: 'a>(path: &'a std::path::Path) -> impl Widget<Message> + 'a {
     let size = H7;
     let label = media_label("Parent Directory:");
 
     let path = trim_path(path, 3);
     let content = path_container(path, size, true);
 
-    row!(label, space::horizontal(), content)
-        .align_y(Vertical::Center)
-        .into()
+    row!(label, space::horizontal(), content).align_y(Vertical::Center)
 }
 
 fn dir_select<'a, Message: 'a + Clone, F>(
@@ -2322,7 +2293,7 @@ fn dir_select<'a, Message: 'a + Clone, F>(
     on_select: F,
     expanded: bool,
     on_expand: impl Fn(bool) -> Message + 'a,
-) -> Element<'a, Message>
+) -> impl Widget<Message> + 'a
 where
     F: Fn(DirectoryId) -> Message + 'a + Clone,
 {
@@ -2373,13 +2344,12 @@ where
         .expanded(expanded)
         .on_expand(on_expand)
         .spacing(0)
-        .into()
 }
 
 fn media_path<'a, Message: 'a + Clone>(
     path: &'a std::path::Path,
     on_press: Message,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let size = H7;
     let label = media_label("File:");
 
@@ -2392,15 +2362,13 @@ fn media_path<'a, Message: 'a + Clone>(
         row!(redo, path).spacing(3.0).align_y(Vertical::Center)
     };
 
-    row!(label, space::horizontal(), content)
-        .align_y(Vertical::Center)
-        .into()
+    row!(label, space::horizontal(), content).align_y(Vertical::Center)
 }
 
 fn media_layout<'a>(
-    content: impl Into<Element<'a, HomeMessage>>,
+    content: impl Widget<HomeMessage> + 'a,
     on_save: HomeMessage,
-) -> Element<'a, HomeMessage> {
+) -> impl Widget<HomeMessage> + 'a {
     let actions = {
         let save = save_btn().on_press(on_save);
 
@@ -2419,13 +2387,11 @@ fn media_layout<'a>(
         .width(500)
         .padding([8, 10])
         .align_y(Vertical::Top)
-        .into()
 }
 
-fn help<'a, Message: 'a>(label: &'a str, size: f32) -> tp::Tooltip<'a, Message, Theme> {
-    tooltip(
-        icons::icon(icons::HELP).size(size),
-        label,
-        tp::Position::Right,
-    )
+fn help<'a, Message: 'a>(
+    label: &'a str,
+    size: f32,
+) -> widget::Tooltip<impl Widget<Message>, impl Widget<Message>> {
+    tooltip(icons::icon(icons::HELP).size(size), label)
 }

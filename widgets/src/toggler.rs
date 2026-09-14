@@ -1,35 +1,33 @@
 //! Modified version of [`iced::widget::toggler`] with animation support.
 
 use iced::{
-    Border, Element, Event, Length, Pixels, Rectangle, Size,
+    Border, Event, Length, Pixels, Rectangle, Size,
     advanced::{
-        Layout, Shell, Widget, layout, renderer, text,
-        widget::{self, Tree, tree},
+        Layout, Shell, layout, renderer, text,
+        widget::{self, Meta, Tree, Widget, tree},
     },
     alignment,
     animation::{Animation, Easing},
-    border, mouse,
+    border,
+    font::Font,
+    mouse,
     time::{Duration, Instant},
     touch,
     widget::toggler::{Catalog, Status, Style, StyleFn},
     window,
 };
 
-pub fn toggler<'a, Message, Theme, Renderer>(
-    is_checked: bool,
-) -> Toggler<'a, Message, Theme, Renderer>
+pub fn toggler<'a, Message, Theme>(is_checked: bool) -> Toggler<'a, Message, Theme>
 where
     Theme: Catalog,
-    Renderer: text::Renderer,
 {
     Toggler::new(is_checked)
 }
 
 /// A modified version of an [`iced::widget::Toggler`] with animation support
-pub struct Toggler<'a, Message, Theme = iced::Theme, Renderer = iced::Renderer>
+pub struct Toggler<'a, Message, Theme = iced::Theme>
 where
     Theme: Catalog,
-    Renderer: text::Renderer,
 {
     is_toggled: bool,
     on_toggle: Option<Box<dyn Fn(bool) -> Message + 'a>>,
@@ -37,23 +35,22 @@ where
     width: Length,
     size: f32,
     text_size: Option<Pixels>,
-    text_line_height: text::LineHeight,
+    line_height: Option<text::LineHeight>,
     text_alignment: text::Alignment,
     text_shaping: text::Shaping,
-    text_wrapping: text::Wrapping,
+    wrapping: text::Wrapping,
     ellipsis: text::Ellipsis,
     spacing: f32,
-    font: Option<Renderer::Font>,
+    font: Option<Font>,
     easing: Easing,
     duration: Duration,
     class: Theme::Class<'a>,
     last_status: Option<Status>,
 }
 
-impl<'a, Message, Theme, Renderer> Toggler<'a, Message, Theme, Renderer>
+impl<'a, Message, Theme> Toggler<'a, Message, Theme>
 where
     Theme: Catalog,
-    Renderer: text::Renderer,
 {
     /// The default size of a [`Toggler`].
     pub const DEFAULT_SIZE: f32 = 16.0;
@@ -74,10 +71,10 @@ where
             width: Length::Fit,
             size: Self::DEFAULT_SIZE,
             text_size: None,
-            text_line_height: text::LineHeight::default(),
+            line_height: None,
             text_alignment: text::Alignment::Default,
             text_shaping: text::Shaping::default(),
-            text_wrapping: text::Wrapping::default(),
+            wrapping: text::Wrapping::default(),
             ellipsis: text::Ellipsis::default(),
             spacing: Self::DEFAULT_SIZE / 2.0,
             font: None,
@@ -144,7 +141,7 @@ where
 
     /// Sets the text [`text::LineHeight`] of the [`Toggler`].
     pub fn text_line_height(mut self, line_height: impl Into<text::LineHeight>) -> Self {
-        self.text_line_height = line_height.into();
+        self.line_height = Some(line_height.into());
         self
     }
 
@@ -162,7 +159,7 @@ where
 
     /// Sets the [`text::Wrapping`] strategy of the [`Toggler`].
     pub fn text_wrapping(mut self, wrapping: text::Wrapping) -> Self {
-        self.text_wrapping = wrapping;
+        self.wrapping = wrapping;
         self
     }
 
@@ -178,10 +175,8 @@ where
         self
     }
 
-    /// Sets the [`Renderer::Font`] of the text of the [`Toggler`]
-    ///
-    /// [`Renderer::Font`]: iced::core::text::Renderer
-    pub fn font(mut self, font: impl Into<Renderer::Font>) -> Self {
+    /// Sets the [`Font`] of the text of the [`Toggler`]
+    pub fn font(mut self, font: impl Into<Font>) -> Self {
         self.font = Some(font.into());
         self
     }
@@ -197,14 +192,15 @@ where
     }
 }
 
-impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for Toggler<'_, Message, Theme, Renderer>
+impl<Message, Theme: Catalog> Meta for Toggler<'_, Message, Theme> {}
+
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Toggler<'_, Message, Theme>
 where
     Theme: Catalog,
     Renderer: text::Renderer,
 {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<widget::text::State<Renderer::Paragraph>>()
+        tree::Tag::of::<text::paragraph::Plain<Renderer::Paragraph>>()
     }
 
     fn state(&self) -> tree::State {
@@ -216,6 +212,7 @@ where
     }
 
     fn diff(&mut self, tree: &mut Tree) {
+        tree.children.resize_with(2, Tree::empty);
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
 
         if state.animation.value() != self.is_toggled {
@@ -230,56 +227,60 @@ where
         }
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
         let limits = limits.width(self.width);
 
-        layout::next_to_each_other(
-            &limits,
-            if self.label.is_some() {
-                self.spacing
-            } else {
-                0.0
-            },
-            |_| layout::Node::new(Size::new(2.0 * self.size, self.size)),
-            |limits| {
-                if let Some(label) = self.label.as_deref() {
-                    let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
+        let size = if renderer::CRISP {
+            let scale_factor = renderer.hint_factor().unwrap_or(1.0);
 
-                    widget::text::layout(
-                        &mut state.text,
-                        renderer,
-                        limits,
-                        label,
-                        widget::text::Format {
-                            width: self.width,
-                            height: Length::Fit,
-                            line_height: self.text_line_height,
-                            size: self.text_size,
-                            font: self.font,
-                            align_x: self.text_alignment,
-                            align_y: alignment::Vertical::Top,
-                            shaping: self.text_shaping,
-                            wrapping: self.text_wrapping,
-                            ellipsis: self.ellipsis,
-                        },
-                    )
-                } else {
-                    layout::Node::new(Size::ZERO)
-                }
-            },
-        )
+            (self.size * scale_factor).round() / scale_factor
+        } else {
+            self.size
+        };
+
+        let track = Size::new(2.0 * size, size);
+
+        let label = if let Some(label) = self.label.as_deref() {
+            let state = tree
+                .state
+                .downcast_mut::<text::paragraph::Plain<Renderer::Paragraph>>();
+
+            widget::text::layout(
+                state,
+                renderer,
+                &limits.shrink(Size::new(track.width + self.spacing, 0.0)),
+                label,
+                widget::text::Format {
+                    width: self.width,
+                    height: Length::Fit,
+                    line_height: self.line_height,
+                    size: self.text_size,
+                    font: self.font,
+                    align_x: self.text_alignment,
+                    align_y: alignment::Vertical::Top,
+                    shaping: self.text_shaping,
+                    wrapping: self.wrapping,
+                    ellipsis: text::Ellipsis::None,
+                },
+            )
+        } else {
+            Size::ZERO
+        };
+
+        let spacing = if self.label.is_some() {
+            self.spacing
+        } else {
+            0.0
+        };
+
+        layout::next_to_each_other(tree, track, label, spacing);
     }
 
     fn update(
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         _renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
@@ -338,7 +339,7 @@ where
     fn mouse_interaction(
         &self,
         _tree: &Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &Renderer,
@@ -360,13 +361,12 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         defaults: &renderer::Style,
-        layout: Layout<'_>,
+        layout: Layout,
         _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let mut children = layout.children();
-        let toggler_layout = children.next().unwrap();
-        let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
+        let mut children = layout.iter(&tree.children);
+        let toggler = children.next().unwrap();
 
         let style = theme.style(
             &self.class,
@@ -376,21 +376,24 @@ where
         );
 
         if self.label.is_some() {
+            let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
             let label_layout = children.next().unwrap();
 
             iced::widget::text::draw(
                 renderer,
                 defaults,
-                label_layout.bounds(),
+                label_layout.0.bounds(),
                 state.text.raw(),
                 iced::widget::text::Style {
                     color: style.text_color,
+                    selection: None,
                 },
+                theme.selection(),
                 viewport,
             );
         }
 
-        let bounds = toggler_layout.bounds();
+        let bounds = toggler.0.bounds();
         let border_radius = style
             .border_radius
             .unwrap_or_else(|| border::Radius::new(bounds.height / 2.0));
@@ -408,20 +411,31 @@ where
             style.background,
         );
 
-        let padding = (style.padding_ratio * bounds.height).round();
-        let position = bounds.width - bounds.height;
-        let position = state.interpolate() * position;
+        let toggle_bounds = {
+            // Try to align toggle to the pixel grid
+            let bounds = if renderer::CRISP {
+                let scale_factor = renderer.hint_factor().unwrap_or(1.0);
+                bounds.hint(scale_factor)
+            } else {
+                bounds
+            };
 
-        let toggler_foreground_bounds = Rectangle {
-            x: bounds.x + position + padding,
-            y: bounds.y + padding,
-            width: bounds.height - (2.0 * padding),
-            height: bounds.height - (2.0 * padding),
+            let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
+            let padding = (style.padding_ratio * bounds.height).round();
+            let position = bounds.width - bounds.height;
+            let position = state.interpolate() * position;
+
+            Rectangle {
+                x: bounds.x + position + padding,
+                y: bounds.y + padding,
+                width: bounds.height - (2.0 * padding),
+                height: bounds.height - (2.0 * padding),
+            }
         };
 
         renderer.fill_quad(
             renderer::Quad {
-                bounds: toggler_foreground_bounds,
+                bounds: toggle_bounds,
                 border: Border {
                     radius: border_radius,
                     width: style.foreground_border_width,
@@ -434,25 +448,11 @@ where
     }
 }
 
-impl<'a, Message, Theme, Renderer> From<Toggler<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: Catalog + 'a,
-    Renderer: text::Renderer + 'a,
-{
-    fn from(
-        toggler: Toggler<'a, Message, Theme, Renderer>,
-    ) -> Element<'a, Message, Theme, Renderer> {
-        Element::new(toggler)
-    }
-}
-
 struct State<Paragraph>
 where
     Paragraph: text::Paragraph,
 {
-    text: widget::text::State<Paragraph>,
+    text: text::paragraph::Plain<Paragraph>,
     animation: Animation<bool>,
     now: Instant,
 }
@@ -463,7 +463,7 @@ where
 {
     fn new(is_checked: bool, easing: Easing, duration: Duration) -> Self {
         Self {
-            text: widget::text::State::default(),
+            text: text::paragraph::Plain::default(),
 
             animation: Animation::new(is_checked).duration(duration).easing(easing),
             now: Instant::now(),

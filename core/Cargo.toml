@@ -10,3 +10,6 @@ glib.workspace = true
 gstreamer.workspace = true
 rusqlite.workspace = true
 tracing.workspace = true
+
+[lints]
+workspace = true

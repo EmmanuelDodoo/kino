@@ -7,9 +7,9 @@ use iced::{
     widget::{self, button, center, column, container, pick_list, row},
 };
 
-use crate::Element;
 use crate::theme::Theme;
 use crate::utils;
+use crate::{Element, Widget};
 use widgets::font_selection;
 use widgets::pagination;
 
@@ -96,15 +96,9 @@ impl Playground {
             font_selection(&self.state, "Select font", self.selected, Message::Family).width(500);
 
         let pages = {
-            let a = pagination(1, self.current, 1250)
+            let pages = pagination(1, self.current, 1250)
                 .on_select(Message::Page)
                 .font(self.selected.unwrap_or_default().into());
-            let b = pagination(1, self.current, 1250)
-                .on_select(Message::Page)
-                .font(self.selected.unwrap_or_default().into())
-                .buttoned();
-
-            let pages = column!(a, b).spacing(16);
 
             container(pages).width(Length::Fit.max(750))
         };
@@ -128,7 +122,7 @@ impl Playground {
             .align_x(Horizontal::Center);
         let content = center(content);
 
-        content.into()
+        content.boxed()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {

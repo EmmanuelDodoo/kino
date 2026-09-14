@@ -32,23 +32,23 @@ pub const LIST_WIDTH: f32 = LIST_HEIGHT * 5.5 / 10.0;
 pub const IMAGE_RADIUS: f32 = 7.0;
 const SELECTED_WIDTH: f32 = 2.0;
 
-use crate::Element;
+use crate::{Element, Widget};
 
-pub fn duration<'a, Message: 'a>(duration: String) -> Element<'a, Message> {
+pub fn duration<'a, Message: 'a>(duration: String) -> impl Widget<Message> + 'a {
     let duration = sized_medium(duration, H8);
     let icon = icon(HOURGLASS).size(H8);
 
-    row!(icon, duration)
-        .align_y(Vertical::Center)
-        .spacing(1.0)
-        .into()
+    row!(icon, duration).align_y(Vertical::Center).spacing(1.0)
 }
 
 pub fn ratings<'a, Message: 'a>(rating: Option<f32>, show_text: bool) -> Element<'a, Message> {
     let size = H7;
     let color = |theme: &Theme| -> text::Style {
         let color = theme.schema().primary.strong.color;
-        text::Style { color: Some(color) }
+        text::Style {
+            color: Some(color),
+            selection: None,
+        }
     };
 
     match rating {
@@ -61,9 +61,9 @@ pub fn ratings<'a, Message: 'a>(rating: Option<f32>, show_text: bool) -> Element
             let unstars = if frac { rem.saturating_sub(1) } else { rem };
             let frac = rem - unstars;
 
-            let stars = (0..stars).map(|_| Element::from(icon(STAR).size(size).style(color)));
-            let frac = (0..frac).map(|_| Element::from(icon(HALF_STAR).size(size).style(color)));
-            let unstars = (0..unstars).map(|_| Element::from(icon(UNSTAR).size(size).style(color)));
+            let stars = (0..stars).map(|_| icon(STAR).size(size).style(color));
+            let frac = (0..frac).map(|_| icon(HALF_STAR).size(size).style(color));
+            let unstars = (0..unstars).map(|_| icon(UNSTAR).size(size).style(color));
 
             let ratings = row(stars.chain(frac).chain(unstars))
                 .spacing(2.0)
@@ -80,27 +80,30 @@ pub fn ratings<'a, Message: 'a>(rating: Option<f32>, show_text: bool) -> Element
             .align_y(Vertical::Center)
             .spacing(6.0);
 
-            ratings.into()
+            ratings.boxed()
         }
-        None => row((0..5).map(|_| Element::from(icon(UNSTAR).size(size).style(color))))
+        None => row((0..5).map(|_| icon(UNSTAR).size(size).style(color)))
             .align_y(Vertical::Center)
             .spacing(2.0)
-            .into(),
+            .boxed(),
     }
 }
 
-pub fn ratings_short<'a, Message: 'a>(rating: Option<f32>) -> Element<'a, Message> {
+pub fn ratings_short<'a, Message: 'a>(rating: Option<f32>) -> impl Widget<Message> + 'a {
     let size = H7;
     let color = |theme: &Theme| -> text::Style {
         let color = theme.schema().primary.strong.color;
-        text::Style { color: Some(color) }
+        text::Style {
+            color: Some(color),
+            selection: None,
+        }
     };
 
     let temp = |rating: f32, star: widget::Text<'a, Theme>| {
-        row!(
+        row([
             sized_medium(format!("{rating:.1}"), H8),
-            star.size(size).style(color)
-        )
+            star.size(size).style(color),
+        ])
         .align_y(Vertical::Center)
         .spacing(2.0)
     };
@@ -118,7 +121,6 @@ pub fn ratings_short<'a, Message: 'a>(rating: Option<f32>) -> Element<'a, Messag
         }
         None => temp(0.0, icon(UNSTAR)),
     }
-    .into()
 }
 
 fn progress_icon(progress: f32) -> char {
@@ -138,7 +140,7 @@ fn status_progress<'a, Message: 'a>(
     progress: f32,
     color: Option<Color>,
     primary: bool,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let (value_icon, value) = match status {
         models::media::Status::Archived => (ARCHIVED, medium("Archived")),
         _ => {
@@ -149,7 +151,10 @@ fn status_progress<'a, Message: 'a>(
 
     let text = value.size(H8).style(move |theme: &Theme| {
         if color.is_some() {
-            text::Style { color }
+            text::Style {
+                color,
+                selection: None,
+            }
         } else {
             text::Style {
                 color: if primary {
@@ -157,13 +162,17 @@ fn status_progress<'a, Message: 'a>(
                 } else {
                     None
                 },
+                selection: None,
             }
         }
     });
 
     let icon = icon(value_icon).size(H6).style(move |theme: &Theme| {
         if color.is_some() {
-            text::Style { color }
+            text::Style {
+                color,
+                selection: None,
+            }
         } else {
             text::Style {
                 color: if primary {
@@ -171,20 +180,18 @@ fn status_progress<'a, Message: 'a>(
                 } else {
                     None
                 },
+                selection: None,
             }
         }
     });
 
-    row!(icon, text)
-        .spacing(3.0)
-        .align_y(Vertical::Center)
-        .into()
+    row([icon, text]).spacing(3.0).align_y(Vertical::Center)
 }
 
 pub fn add_labelled<'a, T, Message: 'a + Clone>(
     id: T,
     on_press: impl Fn(T) -> Message + 'a,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let icon = icon(BOOKMARK).size(P);
 
     let label = sized_medium("Add to collection", H8);
@@ -192,24 +199,24 @@ pub fn add_labelled<'a, T, Message: 'a + Clone>(
     mouse_area(row!(icon, label).align_y(Vertical::Center).spacing(6.0))
         .interaction(mouse::Interaction::Pointer)
         .on_press((on_press)(id))
-        .into()
 }
 
 pub fn synopsis<'a, Message: 'a>(synopsis: &'a str) -> Element<'a, Message> {
     container(regular(synopsis).ellipsis(text::Ellipsis::End))
         .clip(true)
         .height(Length::Fit.max(44.0))
-        .into()
+        .boxed()
 }
 
 pub fn data<'a, Message: 'a>(
     label: impl text::IntoFragment<'a>,
     value: impl text::IntoFragment<'a>,
     unicode: char,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let size = H7;
     let color = |theme: &Theme| text::Style {
         color: Some(theme.schema().primary.base.color),
+        selection: None,
     };
 
     let value = h7(value).style(color);
@@ -221,13 +228,12 @@ pub fn data<'a, Message: 'a>(
     column!(value, label)
         .align_x(Horizontal::Center)
         .spacing(0.0)
-        .into()
 }
 
 pub fn draw_collection_tab<'a, Message: 'a + Clone>(
     collection: &'a SimpleCollection,
     on_press: impl Fn(CollectionId) -> Message + 'a,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let size = H7;
     let unicode = Icon::new(collection.icon).unicode();
     let icon = icon(unicode).size(size);
@@ -244,14 +250,13 @@ pub fn draw_collection_tab<'a, Message: 'a + Clone>(
     .padding([8, 12])
     .on_press((on_press)(collection.id))
     .style(theme::button::text)
-    .into()
 }
 
 pub fn float<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
+    content: impl Widget<Message> + 'a,
     interpolation: f32,
     color: Option<Color>,
-) -> Element<'a, Message> {
+) -> widget::Float<'a, impl Widget<Message>, Theme> {
     use iced::{Color, Shadow};
 
     let blur_radius = interpolation * 20.0;
@@ -271,7 +276,6 @@ pub fn float<'a, Message: 'a>(
             },
             shadow_border_radius: IMAGE_RADIUS.into(),
         })
-        .into()
 }
 
 #[derive(Debug, Clone)]
@@ -406,7 +410,7 @@ impl CollectionThumbnail {
         }
     }
 
-    pub fn collage<'a, Message: 'a>(&'a self, now: Instant) -> Element<'a, Message> {
+    pub fn collage<'a, Message: 'a>(&'a self, now: Instant) -> impl Widget<Message> + 'a {
         match &self.collage {
             Image::Loading(_) | Image::Default => {
                 let len = self.collection.name.len().min(2);
@@ -424,14 +428,14 @@ impl CollectionThumbnail {
 
                         container::Style { border, ..default }
                     })
-                    .into()
+                    .boxed()
             }
             Image::Ready { allocation } => image(allocation.handle())
                 .border_radius(IMAGE_RADIUS)
                 .height(Self::HEIGHT)
                 .width(Self::WIDTH)
                 .content_fit(ContentFit::Contain)
-                .into(),
+                .boxed(),
             Image::Shown {
                 allocation,
                 fade_in,
@@ -442,7 +446,7 @@ impl CollectionThumbnail {
                 .content_fit(ContentFit::Contain)
                 .opacity(fade_in.interpolate(0.0, 1.0, now))
                 .scale(fade_in.interpolate(1.2, 1.0, now))
-                .into(),
+                .boxed(),
         }
     }
 
@@ -450,7 +454,7 @@ impl CollectionThumbnail {
         &'a self,
         on_select: impl Fn(CollectionId) -> Message + 'a,
         now: Instant,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message> + 'a {
         let width = Self::CARD_WIDTH;
         let height = Self::CARD_HEIGHT;
         let padding = [3, 6];
@@ -464,45 +468,42 @@ impl CollectionThumbnail {
                 .clip(true)
         };
 
-        let img: Element<'_, Message> = {
-            match &self.collage {
-                Image::Ready { allocation } => image(allocation.handle())
-                    .border_radius(IMAGE_RADIUS)
+        let img = match &self.collage {
+            Image::Ready { allocation } => image(allocation.handle())
+                .border_radius(IMAGE_RADIUS)
+                .width(Self::CARD_WIDTH)
+                .height(Length::Fill)
+                .content_fit(ContentFit::Fill)
+                .boxed(),
+            Image::Shown {
+                allocation,
+                fade_in,
+            } => image(allocation.handle())
+                .border_radius(IMAGE_RADIUS)
+                .width(Self::CARD_WIDTH)
+                .height(Length::Fill)
+                .content_fit(ContentFit::Fill)
+                .opacity(fade_in.interpolate(0.0, 1.0, now))
+                .scale(fade_in.interpolate(1.2, 1.0, now))
+                .boxed(),
+            Image::Loading(_) | Image::Default => {
+                let len = self.collection.name.len().min(2);
+                let name = self.collection.name.get(..len).unwrap_or_default();
+
+                let font = display_font();
+                let text = text(name).size(H1 * 2.60).font(font);
+
+                center(text)
+                    .clip(true)
                     .width(Self::CARD_WIDTH)
                     .height(Length::Fill)
-                    .content_fit(ContentFit::Fill)
-                    .into(),
-                Image::Shown {
-                    allocation,
-                    fade_in,
-                } => image(allocation.handle())
-                    .border_radius(IMAGE_RADIUS)
-                    .width(Self::CARD_WIDTH)
-                    .height(Length::Fill)
-                    .content_fit(ContentFit::Fill)
-                    .opacity(fade_in.interpolate(0.0, 1.0, now))
-                    .scale(fade_in.interpolate(1.2, 1.0, now))
-                    .into(),
+                    .style(move |theme| {
+                        let default = theme::container::dark(theme);
+                        let border = default.border.rounded(IMAGE_RADIUS);
 
-                Image::Loading(_) | Image::Default => {
-                    let len = self.collection.name.len().min(2);
-                    let name = self.collection.name.get(..len).unwrap_or_default();
-
-                    let font = display_font();
-                    let text = text(name).size(H1 * 2.60).font(font);
-
-                    center(text)
-                        .clip(true)
-                        .width(Self::CARD_WIDTH)
-                        .height(Length::Fill)
-                        .style(move |theme| {
-                            let default = theme::container::dark(theme);
-                            let border = default.border.rounded(IMAGE_RADIUS);
-
-                            container::Style { border, ..default }
-                        })
-                        .into()
-                }
+                        container::Style { border, ..default }
+                    })
+                    .boxed()
             }
         };
 
@@ -515,7 +516,7 @@ impl CollectionThumbnail {
             .style(theme::button::subtle_inv)
             .on_press((on_select)(self.collection.id));
 
-        content.into()
+        content
     }
 }
 
@@ -546,36 +547,41 @@ impl SearchView {
                 .width(56)
                 .height(56)
                 .content_fit(ContentFit::Fill)
-                .into(),
-
-            None => container(empty()).style(theme::container::dark).into(),
+                .boxed(),
+            None => container(empty()).style(theme::container::dark).boxed(),
         }
     }
 
-    pub fn view<'a, Message: 'a + Clone>(
+    pub fn view<'a>(
         &'a self,
         theme: &Theme,
-        on_play: impl Fn(ItemId) -> Message,
-        on_details: impl Fn(ItemId) -> Message,
-        on_url: impl Fn(String) -> Message + 'a,
+        collection: Option<CollectionId>,
         set_play: bool,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<super::HomeMessage> + 'a {
+        use super::HomeMessage;
+
         let name = {
             let name = marquee(&self.item.name)
                 .size(H6)
                 .font(mono_bold_font())
                 .style(|theme: &Theme| {
                     let color = theme.schema().background.strong.text;
-                    text::Style { color: Some(color) }
+                    text::Style {
+                        color: Some(color),
+                        selection: None,
+                    }
                 })
                 .width(Length::Fill);
             container(name).clip(true).height(Length::Fit.max(24.0))
         };
 
         let snippet = {
-            let settings = markdown::Settings::with_text_size(H7, theme);
+            let settings = markdown::Settings::with_text_size(H7);
 
-            markdown::view(self.snippet.items(), settings).map(on_url)
+            iced::Widget::map(
+                markdown::view(self.snippet.items(), settings, theme.clone()),
+                move |_| HomeMessage::None,
+            )
         };
 
         let top = {
@@ -593,17 +599,23 @@ impl SearchView {
                     .font(bold_italic_font())
                     .style(|theme: &Theme| {
                         let color = theme.schema().primary.strong.color;
-                        text::Style { color: Some(color) }
+                        text::Style {
+                            color: Some(color),
+                            selection: None,
+                        }
                     })
             };
 
             let has_tags = !self.item.tags.is_empty();
             let tags = {
                 let separator = || {
-                    Element::from(text("•").line_height(0.75).size(H6).style(|theme: &Theme| {
+                    text("•").line_height(0.75).size(H6).style(|theme: &Theme| {
                         let color = theme.schema().accent.base.color;
-                        text::Style { color: Some(color) }
-                    }))
+                        text::Style {
+                            color: Some(color),
+                            selection: None,
+                        }
+                    })
                 };
                 let max = 4;
 
@@ -616,25 +628,25 @@ impl SearchView {
                         let text = sized_regular(tag, size).font(bold_italic_font()).style(
                             |theme: &Theme| {
                                 let color = theme.schema().secondary.strong.color;
-                                text::Style { color: Some(color) }
+                                text::Style {
+                                    color: Some(color),
+                                    selection: None,
+                                }
                             },
                         );
 
-                        [separator(), Element::from(text)]
+                        [separator(), text]
                     })
                     .skip(1);
 
                 row(tags).spacing(6).align_y(Vertical::Center)
             };
 
-            let vert: Element<'_, Message> = if self.item.tags.is_empty() {
-                empty()
-            } else {
+            let vert = (!self.item.tags.is_empty()).then_some({
                 container(rule::vertical(2.0).style(theme::rule::weak))
                     .height(H8)
                     .clip(true)
-                    .into()
-            };
+            });
 
             if has_tags {
                 row!(media, vert, tags)
@@ -647,17 +659,14 @@ impl SearchView {
 
         let content = column!(top, name, snippet).spacing(2.0);
 
-        let play: Element<'_, Message> = if set_play {
+        let play = set_play.then(|| {
             let size = H1;
             let play = icon(PLAY).size(size).align_x(Horizontal::Center);
 
             button(play)
-                .on_press((on_play)(self.item.id))
+                .on_press(HomeMessage::Play(self.item.id))
                 .style(theme::button::text)
-                .into()
-        } else {
-            empty()
-        };
+        });
 
         let content = row!(self.poster(), content, play)
             .align_y(Vertical::Center)
@@ -665,11 +674,15 @@ impl SearchView {
 
         let content = container(content).width(Length::Fill);
 
+        let on_press = match collection {
+            Some(id) => HomeMessage::AddCollection(self.item.id.into(), id),
+            None => HomeMessage::Goto(self.item.id.into()),
+        };
+
         button(content)
             .style(theme::button::subtle)
             .padding([4, 8])
-            .on_press((on_details)(self.item.id))
-            .into()
+            .on_press(on_press)
     }
 }
 
@@ -838,7 +851,7 @@ impl<'a, T: Copy, Message: 'a + Clone> Card<'a, T, Message> {
         on_select: impl Fn(T) -> Option<Message> + 'a,
         on_hover: impl Fn(T, bool) -> Message + 'a,
         on_show: impl Fn(T, bool) -> Message + 'a,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message> + 'a {
         let width = width.into();
         let height = height.into();
 
@@ -880,12 +893,12 @@ impl<'a, T: Copy, Message: 'a + Clone> Card<'a, T, Message> {
                 container::Style { border, ..default }
             });
 
-        let content: Element<'_, Message> = match self.float_anim {
+        let content = match self.float_anim {
             Some(float_anim) => {
                 let interpolation = float_anim.interpolate(0.0, 1.0, now);
-                float(content, interpolation, self.sample_color)
+                float(content, interpolation, self.sample_color).boxed()
             }
-            None => content.into(),
+            None => content.boxed(),
         };
 
         let content = mouse_area(content)
@@ -905,7 +918,7 @@ impl<'a, T: Copy, Message: 'a + Clone> Card<'a, T, Message> {
             (on_show)(self.item, false),
         );
 
-        content.into()
+        content
     }
 }
 
@@ -919,17 +932,21 @@ pub fn card_overlay<'a, Message: 'a + Clone, T: Media>(
     sample_color: Option<Color>,
     sample_text: Option<Color>,
     icon_inter: f32,
-    unique: impl Into<Element<'a, Message>>,
+    unique: impl Widget<Message> + 'a,
 ) -> Element<'a, Message> {
     let padding = [3, 6];
     let sample = sample_text;
 
     let color = move |theme: &Theme| {
         if sample.is_some() {
-            text::Style { color: sample }
+            text::Style {
+                color: sample,
+                selection: None,
+            }
         } else {
             text::Style {
                 color: Some(theme.schema().primary.strong.text),
+                selection: None,
             }
         }
     };
@@ -947,7 +964,7 @@ pub fn card_overlay<'a, Message: 'a + Clone, T: Media>(
     };
 
     let bottom = {
-        row!(space::horizontal(), unique.into())
+        row!(space::horizontal(), unique)
             .align_y(Vertical::Center)
             .padding(padding)
     };
@@ -959,7 +976,10 @@ pub fn card_overlay<'a, Message: 'a + Clone, T: Media>(
 
             let play = icon(PLAY).size(size).style(move |_| {
                 let color = sample_text.unwrap_or(Color::WHITE).scale_alpha(icon_inter);
-                text::Style { color: Some(color) }
+                text::Style {
+                    color: Some(color),
+                    selection: None,
+                }
             });
 
             let play = container(play)
@@ -1002,7 +1022,7 @@ pub fn card_overlay<'a, Message: 'a + Clone, T: Media>(
         Some(message) => content.on_press(message),
         None => content,
     }
-    .into()
+    .boxed()
 }
 
 pub fn card_title<'a, Message: 'a>(title: &'a str, hovered: bool) -> Element<'a, Message> {
@@ -1010,7 +1030,7 @@ pub fn card_title<'a, Message: 'a>(title: &'a str, hovered: bool) -> Element<'a,
     container(title)
         .height(Length::Fit.max(20.0))
         .clip(true)
-        .into()
+        .boxed()
 }
 
 pub fn card_details<'a, Message: 'a>(rating: Option<f32>, release: String) -> Element<'a, Message> {
@@ -1019,20 +1039,20 @@ pub fn card_details<'a, Message: 'a>(rating: Option<f32>, release: String) -> El
         let release = sized_medium(release, H8);
         let icon = icon(CALENDAR).size(H7);
 
-        row!(icon, release).align_y(Vertical::Center).spacing(3.0)
+        row([icon, release]).align_y(Vertical::Center).spacing(3.0)
     };
 
     row!(ratings, space::horizontal(), release)
         .width(Length::Fill)
         .align_y(Vertical::Center)
-        .into()
+        .boxed()
 }
 
 pub fn card_poster_helper<'a, Message: 'a>(
     poster: &'a Image,
     scale: f32,
     now: Instant,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let scale = if matches!(poster, Image::Ready { .. }) {
         scale
     } else {
@@ -1053,22 +1073,24 @@ pub fn card_poster_helper<'a, Message: 'a>(
             .width(Length::Fill)
             .height(Length::Fill)
             .style(theme::container::dark)
+            .boxed()
     };
 
     match poster {
-        Image::Ready { allocation } => view(allocation.handle()).into(),
+        Image::Ready { allocation } => view(allocation.handle()).boxed(),
         Image::Shown {
             allocation,
             fade_in,
         } => view(allocation.handle())
             .opacity(fade_in.interpolate(0.0, 1.0, now))
             .scale(scale * fade_in.interpolate(1.15, 1.0, now))
-            .into(),
+            .boxed()
+            ,
         // todo: Could make this a linear gradient skeleton
-        Image::Loading(_) => empty().into(),
+        Image::Loading(_) => empty(),
         Image::Default => match DEFAULT_POSTER.as_ref() {
-            Some(handle) => view(handle).into(),
-            _ => empty().into(),
+            Some(handle) => view(handle).boxed(),
+            _ => empty(),
         },
     }
 }
@@ -1092,7 +1114,7 @@ impl<'a, T: Copy, Message: 'a + Clone> List<'a, T, Message> {
         on_hover: impl Fn(T, bool) -> Message + 'a,
         on_show: impl Fn(T, bool) -> Message + 'a,
         on_play: impl Fn(T) -> Message + 'a,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message> + 'a {
         let details = row!(
             column!(
                 self.title,
@@ -1115,9 +1137,9 @@ impl<'a, T: Copy, Message: 'a + Clone> List<'a, T, Message> {
             .interaction(iced::mouse::Interaction::Pointer)
             .on_press((on_play)(self.item));
 
-        let img: Element<'_, Message> = match self.overlay {
-            Some(overlay) => stack![img, overlay].into(),
-            None => img.into(),
+        let img = match self.overlay {
+            Some(overlay) => stack![img, overlay].boxed(),
+            None => img.boxed(),
         };
 
         let content = row!(img, details)
@@ -1152,7 +1174,7 @@ impl<'a, T: Copy, Message: 'a + Clone> List<'a, T, Message> {
             (on_show)(self.item, false),
         );
 
-        content.into()
+        content
     }
 }
 
@@ -1167,7 +1189,10 @@ pub fn list_overlay<'a, Message: 'a + Clone>(
 
         let play = icon(PLAY).size(size).style(move |_| {
             let color = sample_text.unwrap_or(Color::WHITE).scale_alpha(icon_inter);
-            text::Style { color: Some(color) }
+            text::Style {
+                color: Some(color),
+                selection: None,
+            }
         });
 
         let play = container(play)
@@ -1194,7 +1219,7 @@ pub fn list_overlay<'a, Message: 'a + Clone>(
             .width(Length::Fill)
             .align_y(Vertical::Center)
     })
-    .into()
+    .boxed()
 
     // let play = icon(PLAY)
     //     .size(size)
@@ -1235,7 +1260,7 @@ pub fn list_title<'a, Message: 'a>(title: &'a str, hovered: bool) -> Element<'a,
         .size(H6)
         .font(medium_font())
         .height(24.0)
-        .into()
+        .boxed()
 }
 
 pub fn list_bottom<'a, T, Message: 'a + Clone>(
@@ -1243,20 +1268,20 @@ pub fn list_bottom<'a, T, Message: 'a + Clone>(
     status: models::media::Status,
     progress: f32,
     duration: String,
-    unique: impl Into<Element<'a, Message>>,
+    unique: impl Widget<Message> + 'a,
     on_add: impl Fn(T) -> Message + 'a,
 ) -> Element<'a, Message> {
     row!(
         self::status_progress(status, progress, None, false),
         self::duration(duration),
-        unique.into(),
+        unique,
         space::horizontal(),
         add_labelled(id, on_add)
     )
     .spacing(20.0)
     .align_y(Vertical::Center)
     .width(Length::Fill)
-    .into()
+    .boxed()
 }
 
 pub struct Compact<'a, T, Message> {
@@ -1279,7 +1304,7 @@ impl<'a, T: Copy, Message: 'a + Clone> Compact<'a, T, Message> {
         on_add: Message,
         on_select: Message,
         on_play: Message,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message> + 'a {
         let img = compact_poster(self.poster, now, on_play);
         let name = self.title;
         let ratings = self.ratings;
@@ -1322,7 +1347,7 @@ impl<'a, T: Copy, Message: 'a + Clone> Compact<'a, T, Message> {
             (on_show)(self.item, false),
         );
 
-        content.into()
+        content
     }
 }
 
@@ -1330,7 +1355,7 @@ pub fn compact_poster<'a, Message: 'a + Clone>(
     poster: &'a Image,
     now: Instant,
     on_play: Message,
-) -> Element<'a, Message> {
+) -> impl Widget<Message> + 'a {
     let width = 56.0;
 
     let img: Element<'a, Message> = {
@@ -1347,22 +1372,23 @@ pub fn compact_poster<'a, Message: 'a + Clone>(
                 .width(width)
                 .height(width)
                 .style(theme::container::dark)
+                .boxed()
         };
 
         match poster {
-            Image::Ready { allocation } => view(allocation.handle()).into(),
+            Image::Ready { allocation } => view(allocation.handle()).boxed(),
             Image::Shown {
                 allocation,
                 fade_in,
             } => view(allocation.handle())
                 .opacity(fade_in.interpolate(0.0, 1.0, now))
                 .scale(fade_in.interpolate(1.2, 1.0, now))
-                .into(),
+                .boxed(),
             Image::Default => match DEFAULT_POSTER.as_ref() {
-                Some(handle) => view(handle).into(),
-                None => empty().into(),
+                Some(handle) => view(handle).boxed(),
+                None => empty(),
             },
-            Image::Loading(_) => empty().into(),
+            Image::Loading(_) => empty(),
         }
     };
 
@@ -1370,7 +1396,6 @@ pub fn compact_poster<'a, Message: 'a + Clone>(
         .style(theme::button::text)
         .padding(0)
         .on_press(on_play)
-        .into()
 }
 
 pub fn compact_title<'a, Message: 'a + Clone>(
@@ -1387,7 +1412,7 @@ pub fn compact_title<'a, Message: 'a + Clone>(
         .clip(true)
         .align_y(Vertical::Center)
         .height(24.0)
-        .into()
+        .boxed()
 }
 
 pub fn compact_progress<'a, Message: 'a>(
@@ -1407,7 +1432,7 @@ pub fn compact_progress<'a, Message: 'a>(
         .align_y(Vertical::Center)
         .align_x(Horizontal::Right)
         .width(32.0)
-        .into()
+        .boxed()
 }
 
 pub fn compact_duration<'a, Message: 'a>(duration: String) -> Element<'a, Message> {
@@ -1416,7 +1441,7 @@ pub fn compact_duration<'a, Message: 'a>(duration: String) -> Element<'a, Messag
         .height(24.0)
         .align_x(Horizontal::Right)
         .align_y(Vertical::Center)
-        .into()
+        .boxed()
 }
 
 pub fn compact_recent<'a, Message: 'a>(recent: Option<String>) -> Element<'a, Message> {
@@ -1427,7 +1452,7 @@ pub fn compact_recent<'a, Message: 'a>(recent: Option<String>) -> Element<'a, Me
         .width(100.0)
         .align_x(Horizontal::Right)
         .align_y(Vertical::Center)
-        .into()
+        .boxed()
 }
 
 pub fn background_animation() -> Animation<bool> {
@@ -1476,41 +1501,41 @@ pub fn image_poster<'a, Message: 'a>(
 
                 container::Style { border, ..default }
             })
+            .boxed()
     };
 
     match poster {
-        Image::Ready { allocation } => view(allocation.handle()).into(),
+        Image::Ready { allocation } => view(allocation.handle()).boxed(),
         Image::Shown {
             allocation,
             fade_in,
         } => view(allocation.handle())
             .opacity(fade_in.interpolate(0.0, 1.0, now))
             .scale(fade_in.interpolate(1.2, 1.0, now))
-            .into(),
-        Image::Loading(_) => empty().into(),
+            .boxed(),
+        Image::Loading(_) => empty(),
         Image::Default => match DEFAULT_POSTER.as_ref() {
-            Some(handle) => view(handle).into(),
-            _ => empty().into(),
+            Some(handle) => view(handle).boxed(),
+            _ => empty(),
         },
     }
 }
 
 pub fn page_image<'a, Message: 'a>(
     f: impl Fn(f32, f32) -> Element<'a, Message> + 'a,
-) -> Element<'a, Message> {
+) -> widget::Responsive<'a, Element<'a, Message>> {
     responsive(move |size| {
         let img_height = size.height * 0.85;
         let ratio = 2.0 / 3.0;
         f(img_height * ratio, img_height)
     })
     .width(Length::Shrink)
-    .into()
 }
 
 pub fn page_tags<'a, Message: 'a + Clone, T: text::IntoFragment<'a>>(
     values: impl IntoIterator<Item = (T, Option<Message>)>,
-) -> Element<'a, Message> {
-    let separator = || Element::from(text("•").line_height(1.0).size(H7));
+) -> widget::Row<impl Widget<Message> + 'a> {
+    let separator = || text("•").line_height(1.0).size(H7).boxed();
 
     let values = values
         .into_iter()
@@ -1518,60 +1543,56 @@ pub fn page_tags<'a, Message: 'a + Clone, T: text::IntoFragment<'a>>(
             let value = text(value).size(H8).font(bold_italic_font());
 
             let value = match message {
-                Some(message) => Element::from(
-                    button(value)
-                        .padding(0)
-                        .style(theme::button::text_primary)
-                        .on_press(message),
-                ),
-                None => Element::from(value),
+                Some(message) => button(value)
+                    .padding(0)
+                    .style(theme::button::text_primary)
+                    .on_press(message)
+                    .boxed(),
+                None => value.boxed(),
             };
 
             [separator(), value]
         })
         .skip(1);
 
-    row(values).spacing(4).align_y(Vertical::Center).into()
+    row(values).spacing(4).align_y(Vertical::Center)
 }
 
 pub fn page_header<'a, Message: 'a + Clone>(
-    header: impl Into<Element<'a, Message>>,
+    header: impl Widget<Message> + 'a,
     on_play: Message,
     on_collection: Message,
     on_edit: Message,
     rescan: Option<Message>,
-) -> Element<'a, Message> {
-    let header = header.into();
-
+) -> widget::Row<impl Widget<Message> + 'a> {
     let actions = {
         let size = H2;
-        let position = iced::widget::tooltip::Position::Top;
 
         let play = button(icon(PLAY).size(size))
             .style(theme::button::text_primary)
             .padding(0)
             .on_press(on_play);
-        let play = tooltip(play, "Play", position);
+        let play = tooltip(play, "Play");
 
         let scan = rescan.map(|msg| {
             let scan = button(icon(REFRESH).size(size / RATIO))
                 .style(theme::button::text)
                 .padding(0)
                 .on_press(msg);
-            Element::from(tooltip(scan, "Rescan files", position))
+            tooltip(scan, "Rescan files")
         });
 
         let collection = button(icon(ADD_COLLECTION).size(size))
             .style(theme::button::text)
             .padding(0)
             .on_press(on_collection);
-        let collection = tooltip(collection, "Add to collection", position);
+        let collection = tooltip(collection, "Add to collection");
 
         let config = button(icon(VIDEO_CONFIG).size(size / RATIO))
             .style(theme::button::text)
             .padding(0)
             .on_press(on_edit);
-        let config = tooltip(config, "Edit", position);
+        let config = tooltip(config, "Edit");
 
         row!(play, scan, collection, config)
             .align_y(Vertical::Center)
@@ -1586,14 +1607,13 @@ pub fn page_header<'a, Message: 'a + Clone>(
     )
     .align_y(Vertical::Center)
     .spacing(16)
-    .into()
 }
 
 pub fn page_details<'a, Message: 'a>(
     rating: Option<f32>,
     release: impl text::IntoFragment<'a>,
     unique: impl text::IntoFragment<'a>,
-) -> Element<'a, Message> {
+) -> widget::Row<impl Widget<Message> + 'a> {
     let vert = || container(rule::vertical(2.0)).height(H8).clip(true);
 
     let rating = ratings_short(rating);
@@ -1603,48 +1623,45 @@ pub fn page_details<'a, Message: 'a>(
     row!(release, vert(), rating, vert(), duration)
         .spacing(8)
         .align_y(Vertical::Center)
-        .into()
 }
 
 pub fn page_title<'a, Message: 'a>(
-    top: impl Into<Element<'a, Message>>,
+    top: impl Widget<Message> + 'a,
     title: impl text::IntoFragment<'a>,
-    details: impl Into<Element<'a, Message>>,
+    details: impl Widget<Message> + 'a,
     status: models::media::Status,
-) -> Element<'a, Message> {
+) -> widget::Column<impl Widget<Message> + 'a> {
     let title = sized_bold(title, H3)
         .width(Length::FillPortion(10))
+        .selectable(true)
         .height(32);
 
     let status = if matches!(status, models::media::Status::Archived) {
-        Some(Element::from(sized_medium("Archived", H8)))
+        Some(sized_medium("Archived", H8))
     } else {
         None
     };
 
-    column!(top.into(), title, details.into(), status)
-        .spacing(4.0)
-        .into()
+    column!(top, title, details, status).spacing(4.0)
 }
 
 pub fn page_overview<'a, Message: 'a>(
     overview: impl text::IntoFragment<'a>,
-) -> Element<'a, Message> {
-    let synopsis = regular(overview);
+) -> widget::Container<'a, impl Widget<Message>, Theme> {
+    let synopsis = regular(overview).selectable(true);
 
     container(scrollable(synopsis).spacing(4.0))
         .width(Length::Fit.max(750))
         .height(Length::Fit.max(500))
-        .into()
 }
 
 pub fn page_video<'a, Message: 'a>(
     video: Option<&'a VideoInfo>,
     audio: Option<&'a Audio>,
     subtitle: Option<&'a Subtitle>,
-) -> Element<'a, Message> {
+) -> widget::Column<impl Widget<Message> + 'a> {
     if video.is_none() && audio.is_none() && subtitle.is_none() {
-        return empty();
+        return column!();
     }
 
     let size = P;
@@ -1727,13 +1744,13 @@ pub fn page_video<'a, Message: 'a>(
         column!(title, info).spacing(8)
     });
 
-    column!(video, audio, subtitle).spacing(12).into()
+    column!(video, audio, subtitle).spacing(12)
 }
 
 pub fn page_collections<'a, Message: 'a + Clone>(
     mut memberships: Peekable<impl Iterator<Item = &'a SimpleCollection>>,
     goto: impl Fn(CollectionId) -> Message + 'a + Clone,
-) -> Element<'a, Message> {
+) -> widget::Column<impl Widget<Message> + 'a> {
     let size = P;
 
     if memberships.peek().is_some() {
@@ -1744,19 +1761,20 @@ pub fn page_collections<'a, Message: 'a + Clone>(
         let content = column(collections).spacing(4.0).width(Length::Fill);
         let collections = container(scrollable(content).spacing(4.0)).height(Length::Fit.max(300));
 
-        column!(title, collections).spacing(8).into()
+        column!(title, collections).spacing(8)
     } else {
-        empty()
+        column!()
     }
 }
 
 pub fn page_nav<'a, Message: 'a + Clone>(
     on_prev: Option<Message>,
     on_next: Message,
-) -> Element<'a, Message> {
+) -> widget::Row<impl Widget<Message> + 'a> {
     let size = H3;
     let color = |theme: &Theme| text::Style {
         color: Some(theme.schema().primary.base.color),
+        selection: None,
     };
 
     let prev = button(icon(CHEV_RIGHT).size(size).style(color))
@@ -1770,7 +1788,6 @@ pub fn page_nav<'a, Message: 'a + Clone>(
     row!(space::horizontal(), prev, next, space::horizontal())
         .spacing(40)
         .align_y(Vertical::Center)
-        .into()
 }
 
 pub fn page_data<'a, Message: 'a>(
@@ -1780,7 +1797,7 @@ pub fn page_data<'a, Message: 'a>(
     recent: Option<String>,
     comments: u32,
     unique: Option<(&'a str, impl text::IntoFragment<'a>, char)>,
-) -> Element<'a, Message> {
+) -> widget::Column<impl Widget<Message> + 'a> {
     let title = sized_medium("Statistics", P);
 
     let content = {
@@ -1814,15 +1831,15 @@ pub fn page_data<'a, Message: 'a>(
         row!(c1, c2, c3).spacing(40).width(500)
     };
 
-    column!(title, content).spacing(12).into()
+    column!(title, content).spacing(12)
 }
 
 pub fn page_layout<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
-    img: impl Into<Element<'a, Message>>,
+    content: impl Widget<Message> + 'a,
+    img: impl Widget<Message> + 'a,
     scroll: &Scroll,
-    on_scroll: impl Fn(scrollable::Viewport) -> Message + 'a,
-) -> Element<'a, Message> {
+    on_scroll: impl Fn(scrollable::Scroll) -> Message + 'a,
+) -> impl Widget<Message> + 'a {
     let h_padding = 40.0;
     let r_padding_inner = 35.0;
 
@@ -1833,7 +1850,8 @@ pub fn page_layout<'a, Message: 'a>(
         .spacing(8.0)
         .id(scroll.id.clone())
         .on_scroll(on_scroll);
-    let content = row!(img.into(), content).spacing(0);
+
+    let content = row!(img, content).spacing(0);
 
     container(content)
         .padding(
@@ -1856,14 +1874,13 @@ pub fn page_layout<'a, Message: 'a>(
                 ..default
             }
         })
-        .into()
 }
 
-pub fn item_sensor<'a, Message: 'a + Clone>(
-    content: impl Into<Element<'a, Message>>,
+pub fn item_sensor<'a, Message: 'a + Clone, W: Widget<Message> + 'a>(
+    content: W,
     show: Message,
     hide: Message,
-) -> sensor::Sensor<'a, (), Message, Theme> {
+) -> sensor::Sensor<'a, (), Message, W> {
     sensor(content)
         // .delay(iced::time::milliseconds(100))
         .on_show(move |_| show.clone())

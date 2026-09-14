@@ -1,11 +1,13 @@
 use iced::{
-    Background, Border, Color, Element, Event, Length, Padding, Pixels, Rectangle, Size,
+    Background, Border, Color, Event, Length, Padding, Pixels, Rectangle, Size,
     advanced::{
-        self, layout, shell, text,
-        widget::{Widget, tree},
+        self, layout, text,
+        widget::{Meta, Widget, tree},
     },
     alignment::Alignment,
-    border, mouse,
+    border,
+    font::Font,
+    mouse,
 };
 use std::ops::Deref;
 
@@ -82,7 +84,7 @@ impl PartialEq<usize> for Page {
 
 #[derive(Debug, Clone, Copy)]
 /// An ellipsis content used by a [`Pagination`].
-pub struct Ellipsis<Font> {
+pub struct Ellipsis {
     /// The font that will be used to display the `code_point`.
     pub font: Font,
     /// The unicode code point that will be used as the ellipsis.
@@ -95,32 +97,30 @@ pub struct Ellipsis<Font> {
     pub shaping: Option<text::Shaping>,
 }
 
-pub fn pagination<'a, Message, Theme: Catalog, Renderer: text::Renderer>(
+pub fn pagination<'a, Message, Theme: Catalog>(
     start: usize,
     current: usize,
     end: usize,
-) -> Pagination<'a, Message, Theme, Renderer> {
+) -> Pagination<'a, Message, Theme> {
     Pagination::new(start, current, end)
 }
 
 /// A pagination widget
-pub struct Pagination<'a, Message, Theme: Catalog, Renderer: text::Renderer> {
+pub struct Pagination<'a, Message, Theme: Catalog> {
     start: usize,
     current: usize,
     end: usize,
-    ellipsis: Option<Ellipsis<Renderer::Font>>,
+    ellipsis: Option<Ellipsis>,
     width: Length,
     padding: Padding,
     spacing: f32,
     size: Option<Pixels>,
-    font: Option<Renderer::Font>,
+    font: Option<Font>,
     on_select: Option<Box<dyn Fn(Page) -> Message + 'a>>,
     class: Theme::Class<'a>,
 }
 
-impl<'a, Message, Theme: Catalog, Renderer: text::Renderer>
-    Pagination<'a, Message, Theme, Renderer>
-{
+impl<'a, Message, Theme: Catalog> Pagination<'a, Message, Theme> {
     pub const DEFAULT_PADDING: Padding = Padding {
         top: 4.0,
         right: 8.0,
@@ -153,12 +153,12 @@ impl<'a, Message, Theme: Catalog, Renderer: text::Renderer>
     }
 
     /// Sets the [`Ellipsis`] used by the the [`Pagination`].
-    pub fn ellipsis(self, ellipsis: Ellipsis<Renderer::Font>) -> Self {
+    pub fn ellipsis(self, ellipsis: Ellipsis) -> Self {
         self.ellipsis_maybe(Some(ellipsis))
     }
 
     /// Sets the [`Ellipsis`] used by the the [`Pagination`].
-    fn ellipsis_maybe(mut self, ellipsis: Option<Ellipsis<Renderer::Font>>) -> Self {
+    fn ellipsis_maybe(mut self, ellipsis: Option<Ellipsis>) -> Self {
         self.ellipsis = ellipsis;
         self
     }
@@ -193,12 +193,12 @@ impl<'a, Message, Theme: Catalog, Renderer: text::Renderer>
     }
 
     /// Sets the font of the [`Pagination`].
-    pub fn font(self, font: Renderer::Font) -> Self {
+    pub fn font(self, font: Font) -> Self {
         self.font_maybe(Some(font))
     }
 
     /// Sets the font of the [`Pagination`].
-    fn font_maybe(mut self, font: Option<Renderer::Font>) -> Self {
+    fn font_maybe(mut self, font: Option<Font>) -> Self {
         self.font = font;
         self
     }
@@ -217,19 +217,12 @@ impl<'a, Message, Theme: Catalog, Renderer: text::Renderer>
         self.class = class.into();
         self
     }
-
-    /// Converts the [`Pagination`] to a [`buttoned::Buttoned`].
-    pub fn buttoned(self) -> buttoned::Buttoned<'a, Message, Theme, Renderer>
-    where
-        Theme: 'a + buttoned::Catalog,
-        Renderer: 'a,
-    {
-        buttoned::Buttoned::new(self)
-    }
 }
 
+impl<Message, Theme: Catalog> Meta for Pagination<'_, Message, Theme> {}
+
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for Pagination<'a, Message, Theme, Renderer>
+    for Pagination<'a, Message, Theme>
 where
     Renderer: advanced::Renderer + text::Renderer,
     Theme: Catalog,
@@ -249,16 +242,9 @@ where
         tree::State::new(State::<Renderer::Paragraph>::new())
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut tree::Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let none = layout::Node::with_children(Size::ZERO, vec![]);
-
+    fn layout(&mut self, tree: &mut tree::Tree, renderer: &Renderer, limits: &layout::Limits) {
         if self.start >= self.end {
-            return none;
+            return;
         }
 
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
@@ -271,7 +257,7 @@ where
             self.padding,
             self.ellipsis.as_ref(),
         );
-        let width = limits.max().width;
+        let width = limits.max.width;
 
         // available space - space for current
         let free_width = width - (max.width + self.spacing);
@@ -289,15 +275,17 @@ where
         let mut width = 0.0;
         let height = max.height;
         let mut pages = Vec::new();
-        let mut nodes = Vec::new();
 
         let mut proc = |page: Page| {
             let page = PageState::new(renderer, page, self.font, self.size, self.ellipsis.as_ref());
 
             pages.push(page);
 
-            let node = layout::Node::new(max).translate([width, 0.0]);
-            nodes.push(node);
+            let mut page = tree::Tree::empty();
+            page.size = max;
+            page.translation = [width, 0.0].into();
+
+            tree.children.push(page);
 
             width += max.width + self.spacing;
         };
@@ -375,9 +363,7 @@ where
         width = (width - self.spacing).max(0.0);
         let intrinsic = Size::new(width, height);
 
-        let size = limits.resolve(self.width, Length::Fit, intrinsic);
-
-        layout::Node::with_children(size, nodes)
+        tree.size = limits.resolve(self.width, Length::Fit, intrinsic);
     }
 
     fn draw(
@@ -386,7 +372,7 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         style: &advanced::renderer::Style,
-        layout: layout::Layout<'_>,
+        layout: layout::Layout,
         _cursor: advanced::mouse::Cursor,
         viewport: &Rectangle,
     ) {
@@ -402,7 +388,7 @@ where
         let hovered = theme.style(&self.class, Status::Hovered);
         let idle = theme.style(&self.class, Status::Idle);
 
-        for (page, layout) in state.pages.iter().zip(layout.children()) {
+        for (page, (layout, _)) in state.pages.iter().zip(layout.iter(&tree.children)) {
             let bounds = layout.bounds();
             let style = if page.page == self.current {
                 &active
@@ -441,7 +427,7 @@ where
         &mut self,
         tree: &mut tree::Tree,
         event: &Event,
-        layout: layout::Layout<'_>,
+        layout: layout::Layout,
         cursor: advanced::mouse::Cursor,
         _renderer: &Renderer,
         shell: &mut advanced::Shell<'_, Message>,
@@ -452,7 +438,7 @@ where
                 let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
                 let prev = state.hovered.take();
 
-                for (page, layout) in state.pages.iter().zip(layout.children()) {
+                for (page, (layout, _)) in state.pages.iter().zip(layout.iter(&tree.children)) {
                     if cursor.is_over(layout.bounds()) {
                         state.hovered = Some(page.page);
                         break;
@@ -467,7 +453,7 @@ where
                 if cursor.is_over(layout.bounds()) =>
             {
                 let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
-                for (page, layout) in state.pages.iter().zip(layout.children()) {
+                for (page, (layout, _)) in state.pages.iter().zip(layout.iter(&tree.children)) {
                     if cursor.is_over(layout.bounds()) {
                         state.hovered = Some(page.page);
 
@@ -485,31 +471,19 @@ where
 
     fn mouse_interaction(
         &self,
-        _tree: &tree::Tree,
-        layout: layout::Layout<'_>,
+        tree: &tree::Tree,
+        layout: layout::Layout,
         cursor: advanced::mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &Renderer,
     ) -> advanced::mouse::Interaction {
-        for layout in layout.children() {
+        for (layout, _) in layout.iter(&tree.children) {
             if cursor.is_over(layout.bounds()) {
                 return mouse::Interaction::Pointer;
             }
         }
 
         mouse::Interaction::None
-    }
-}
-
-impl<'a, Message, Theme, Renderer> From<Pagination<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: 'a + Catalog,
-    Renderer: 'a + advanced::Renderer + text::Renderer,
-{
-    fn from(value: Pagination<'a, Message, Theme, Renderer>) -> Self {
-        Element::new(value)
     }
 }
 
@@ -582,23 +556,23 @@ impl<P: text::Paragraph> PageState<P> {
     fn new<Renderer>(
         renderer: &Renderer,
         page: Page,
-        font: Option<Renderer::Font>,
+        font: Option<Font>,
         size: Option<Pixels>,
-        ellipsis: Option<&Ellipsis<Renderer::Font>>,
+        ellipsis: Option<&Ellipsis>,
     ) -> Self
     where
-        Renderer: text::Renderer<Font = P::Font>,
+        Renderer: text::Renderer,
     {
         fn text<Renderer: text::Renderer>(
             renderer: &Renderer,
             value: String,
-            font: Option<Renderer::Font>,
+            font: Option<Font>,
             size: Option<Pixels>,
-        ) -> text::Text<String, Renderer::Font> {
+        ) -> text::Text<String> {
             text::Text {
                 content: value,
-                size: size.unwrap_or(renderer.default_size()),
-                font: font.unwrap_or(renderer.default_font()),
+                size: size.unwrap_or(renderer.text_size()),
+                font: font.unwrap_or(renderer.font()),
                 line_height: text::LineHeight::default(),
                 bounds: Size::INFINITE,
                 align_x: text::Alignment::Default,
@@ -622,7 +596,7 @@ impl<P: text::Paragraph> PageState<P> {
 
                     text::Text {
                         content: value,
-                        size: ellipsis.size.unwrap_or(renderer.default_size()),
+                        size: ellipsis.size.unwrap_or(renderer.text_size()),
                         font: ellipsis.font,
                         bounds: Size::INFINITE,
                         line_height: ellipsis.line_height.unwrap_or_default(),
@@ -666,24 +640,24 @@ impl<P: text::Paragraph> State<P> {
         &mut self,
         renderer: &Renderer,
         end: usize,
-        font: Option<Renderer::Font>,
+        font: Option<Font>,
         size: Option<Pixels>,
         padding: Padding,
-        ellipsis: Option<&Ellipsis<Renderer::Font>>,
+        ellipsis: Option<&Ellipsis>,
     ) -> Size
     where
-        Renderer: text::Renderer<Font = P::Font>,
+        Renderer: text::Renderer,
     {
         fn text<'a, Renderer: text::Renderer>(
             renderer: &Renderer,
             value: &'a str,
-            font: Option<Renderer::Font>,
+            font: Option<Font>,
             size: Option<Pixels>,
-        ) -> text::Text<&'a str, Renderer::Font> {
+        ) -> text::Text<&'a str> {
             text::Text {
                 content: value,
-                size: size.unwrap_or(renderer.default_size()),
-                font: font.unwrap_or(renderer.default_font()),
+                size: size.unwrap_or(renderer.text_size()),
+                font: font.unwrap_or(renderer.font()),
                 line_height: text::LineHeight::default(),
                 bounds: Size::INFINITE,
                 align_x: text::Alignment::Default,
@@ -699,7 +673,7 @@ impl<P: text::Paragraph> State<P> {
         let ellipsis = match ellipsis {
             Some(ellipsis) => text::Text {
                 content: ellipsis.code_point.encode_utf8(&mut ellipsis_content) as &_,
-                size: ellipsis.size.unwrap_or(renderer.default_size()),
+                size: ellipsis.size.unwrap_or(renderer.text_size()),
                 font: ellipsis.font,
                 bounds: Size::INFINITE,
                 line_height: ellipsis.line_height.unwrap_or_default(),
@@ -731,462 +705,4 @@ impl<P: text::Paragraph> State<P> {
         }
         .expand(padding)
     }
-}
-
-pub mod buttoned {
-    use super::*;
-    use iced::widget::button;
-
-    /// A pagination widget with buttons
-    pub struct Buttoned<'a, Message, Theme: Catalog, Renderer: text::Renderer> {
-        pages: Pagination<'a, ButtonedEvent, Theme, Renderer>,
-        next: button::Button<'a, ButtonedEvent, Theme, Renderer>,
-        prev: button::Button<'a, ButtonedEvent, Theme, Renderer>,
-        on_select: Option<Box<dyn Fn(Page) -> Message + 'a>>,
-        spacing: f32,
-        width: Length,
-    }
-
-    impl<'a, Message, Theme: 'a + Catalog, Renderer: 'a + text::Renderer>
-        Buttoned<'a, Message, Theme, Renderer>
-    {
-        pub(super) fn new(pages: Pagination<'a, Message, Theme, Renderer>) -> Self {
-            let Pagination {
-                start,
-                current,
-                end,
-                ellipsis,
-                width,
-                padding,
-                spacing,
-                size,
-                font,
-                on_select,
-                class,
-            } = pages;
-
-            let pages = Pagination::new(start, current, end)
-                .ellipsis_maybe(ellipsis)
-                .width(width)
-                .padding(padding)
-                .spacing(spacing)
-                .size_maybe(size)
-                .font_maybe(font)
-                .on_select(buttoned::ButtonedEvent::Page)
-                .class(class);
-
-            let mut prev = iced::widget::text("❮ Back");
-            let mut next = iced::widget::text("Next ❯");
-
-            if let Some(size) = pages.size {
-                prev = prev.size(size);
-                next = next.size(size);
-            }
-
-            if let Some(font) = pages.font {
-                prev = prev.font(font);
-                next = next.font(font);
-            }
-
-            let prev = button(prev)
-                .on_press_maybe((pages.start != pages.current).then_some(ButtonedEvent::Previous))
-                .clip(true);
-
-            let next = button(next)
-                .on_press_maybe((pages.current != pages.end).then_some(ButtonedEvent::Next))
-                .clip(true);
-
-            Self {
-                pages,
-                prev,
-                next,
-                on_select,
-                spacing: 16.0,
-                width: Length::Fit,
-            }
-        }
-
-        /// Sets the function that will be called when a [`Page`] is selected.
-        pub fn on_select(mut self, on_select: impl Fn(Page) -> Message + 'a) -> Self {
-            self.on_select = Some(Box::new(on_select));
-            self
-        }
-
-        /// Sets the width of the [`Pagination`].
-        pub fn width(mut self, width: impl Into<Length>) -> Self {
-            self.width = width.into();
-            self
-        }
-
-        /// Sets the padding for each button in the [`Buttoned`].
-        pub fn button_padding(mut self, padding: impl Into<Padding>) -> Self {
-            let padding = padding.into();
-            self.prev = self.prev.padding(padding);
-            self.next = self.next.padding(padding);
-            self
-        }
-
-        /// Sets the spacing between components in the [`Buttoned`].
-        pub fn spacing(mut self, spacing: f32) -> Self {
-            self.spacing = spacing;
-            self
-        }
-
-        /// Sets the style of the back button in the [`Buttoned`].
-        pub fn back_style(
-            mut self,
-            style: impl Fn(&Theme, button::Status) -> button::Style + 'a,
-        ) -> Self
-        where
-            <Theme as button::Catalog>::Class<'a>: From<button::StyleFn<'a, Theme>>,
-        {
-            self.prev = self.prev.style(style);
-            self
-        }
-
-        /// Sets the style of the next button in the [`Buttoned`].
-        pub fn next_style(
-            mut self,
-            style: impl Fn(&Theme, button::Status) -> button::Style + 'a,
-        ) -> Self
-        where
-            <Theme as button::Catalog>::Class<'a>: From<button::StyleFn<'a, Theme>>,
-        {
-            self.next = self.next.style(style);
-            self
-        }
-
-        /// Sets the style class of the back button in the [`Buttoned`].
-        pub fn back_class(
-            mut self,
-            class: impl Into<<Theme as button::Catalog>::Class<'a>>,
-        ) -> Self {
-            self.prev = self.prev.class(class);
-            self
-        }
-
-        /// Sets the style class of the back button in the [`Buttoned`].
-        pub fn next_class(
-            mut self,
-            class: impl Into<<Theme as button::Catalog>::Class<'a>>,
-        ) -> Self {
-            self.next = self.next.class(class);
-            self
-        }
-    }
-
-    impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-        for Buttoned<'a, Message, Theme, Renderer>
-    where
-        Theme: 'a + Catalog,
-        Renderer: 'a + text::Renderer,
-    {
-        fn size(&self) -> Size<Length> {
-            Size {
-                width: self.width,
-                height: Length::Fit,
-            }
-        }
-
-        fn diff(&mut self, tree: &mut tree::Tree) {
-            tree.diff_children(&mut [
-                &mut self.pages as &mut dyn Widget<_, _, _>,
-                &mut self.prev as &mut dyn Widget<_, _, _>,
-                &mut self.next as &mut dyn Widget<_, _, _>,
-            ]);
-        }
-
-        fn layout(
-            &mut self,
-            tree: &mut tree::Tree,
-            renderer: &Renderer,
-            limits: &layout::Limits,
-        ) -> layout::Node {
-            let new_limits = &limits.width(self.width);
-
-            let prev = self
-                .prev
-                .layout(&mut tree.children[1], renderer, new_limits);
-            let prev_size = prev.size();
-            let shrink = Size::new(prev_size.width + self.spacing, 0.0);
-            let new_limits = &new_limits.shrink(shrink);
-
-            let next = self
-                .next
-                .layout(&mut tree.children[2], renderer, new_limits);
-            let next_size = next.size();
-            let shrink = Size::new(next_size.width + self.spacing, 0.0);
-            let new_limits = &new_limits.shrink(shrink);
-
-            let pages = self
-                .pages
-                .layout(&mut tree.children[0], renderer, new_limits);
-            let pages_size = pages.size();
-
-            let height = prev_size
-                .height
-                .max(pages_size.height)
-                .max(next_size.height);
-
-            let pages = {
-                let y = (height - pages_size.height) / 2.0;
-                pages.translate([prev_size.width + self.spacing, y])
-            };
-            let next = next.translate([
-                prev_size.width + pages_size.width + (2.0 * self.spacing),
-                0.0,
-            ]);
-
-            let intrinsic = Size::new(
-                prev_size.width + pages_size.width + next_size.width + (2.0 * self.spacing),
-                height,
-            );
-
-            let size = limits.resolve(self.width, Length::Fit, intrinsic);
-
-            layout::Node::with_children(size, vec![pages, prev, next])
-        }
-
-        fn draw(
-            &self,
-            tree: &tree::Tree,
-            renderer: &mut Renderer,
-            theme: &Theme,
-            style: &advanced::renderer::Style,
-            layout: layout::Layout<'_>,
-            cursor: advanced::mouse::Cursor,
-            viewport: &Rectangle,
-        ) {
-            let Some(viewport) = layout.bounds().intersection(viewport) else {
-                return;
-            };
-
-            let mut children = layout.children();
-
-            {
-                let pages_layout = children
-                    .next()
-                    .expect("Buttoned Pagination draw missing pages layout");
-                self.pages.draw(
-                    &tree.children[0],
-                    renderer,
-                    theme,
-                    style,
-                    pages_layout,
-                    cursor,
-                    &viewport,
-                );
-            }
-
-            {
-                let prev_layout = children
-                    .next()
-                    .expect("Buttoned Pagination draw missing prev button layout");
-                self.prev.draw(
-                    &tree.children[1],
-                    renderer,
-                    theme,
-                    style,
-                    prev_layout,
-                    cursor,
-                    &viewport,
-                );
-            }
-
-            {
-                let next_layout = children
-                    .next()
-                    .expect("Buttoned Pagination draw missing next button layout");
-                self.next.draw(
-                    &tree.children[2],
-                    renderer,
-                    theme,
-                    style,
-                    next_layout,
-                    cursor,
-                    &viewport,
-                );
-            }
-        }
-
-        fn update(
-            &mut self,
-            tree: &mut tree::Tree,
-            event: &Event,
-            layout: layout::Layout<'_>,
-            cursor: advanced::mouse::Cursor,
-            renderer: &Renderer,
-            shell: &mut advanced::Shell<'_, Message>,
-            viewport: &Rectangle,
-        ) {
-            let mut children = layout.children();
-            let mut local_messages = shell::Bus::new();
-            let mut local_shell = shell.local(&mut local_messages);
-
-            let pages_layout = children
-                .next()
-                .expect("Buttoned Pagination update missing pages layout");
-            self.pages.update(
-                &mut tree.children[0],
-                event,
-                pages_layout,
-                cursor,
-                renderer,
-                &mut local_shell,
-                viewport,
-            );
-
-            let prev_layout = children
-                .next()
-                .expect("Buttoned Pagination update missing prev layout");
-
-            self.prev.update(
-                &mut tree.children[1],
-                event,
-                prev_layout,
-                cursor,
-                renderer,
-                &mut local_shell,
-                viewport,
-            );
-
-            let next_layout = children
-                .next()
-                .expect("Buttoned Pagination update missing next layout");
-            self.next.update(
-                &mut tree.children[2],
-                event,
-                next_layout,
-                cursor,
-                renderer,
-                &mut local_shell,
-                viewport,
-            );
-
-            if local_shell.is_event_captured() {
-                shell.capture_event();
-            }
-
-            shell.request_redraw_at(local_shell.redraw_request());
-            shell.request_input_method(local_shell.input_method());
-            shell.clipboard_mut().merge(local_shell.clipboard_mut());
-
-            for message in local_messages {
-                let page = match message {
-                    ButtonedEvent::Page(page) => page,
-                    ButtonedEvent::Next => {
-                        let page = (self.pages.current + 1).min(self.pages.end);
-                        Page::Number(page)
-                    }
-                    ButtonedEvent::Previous => {
-                        let page = self.pages.current.saturating_sub(1).max(self.pages.start);
-                        Page::Number(page)
-                    }
-                };
-
-                if let Some(on_select) = self.on_select.as_ref() {
-                    shell.publish((on_select)(page));
-                    shell.invalidate_layout();
-                }
-            }
-        }
-
-        fn mouse_interaction(
-            &self,
-            tree: &tree::Tree,
-            layout: layout::Layout<'_>,
-            cursor: advanced::mouse::Cursor,
-            viewport: &Rectangle,
-            renderer: &Renderer,
-        ) -> advanced::mouse::Interaction {
-            let mut children = layout.children();
-
-            {
-                let pages_layout = children
-                    .next()
-                    .expect("Buttoned Pagination interaction missing pages layout");
-
-                let interaction = self.pages.mouse_interaction(
-                    &tree.children[0],
-                    pages_layout,
-                    cursor,
-                    viewport,
-                    renderer,
-                );
-
-                if !matches!(interaction, mouse::Interaction::None) {
-                    return interaction;
-                }
-            }
-
-            {
-                let prev_layout = children
-                    .next()
-                    .expect("Buttoned Pagination interaction missing prev layout");
-
-                let interaction = self.prev.mouse_interaction(
-                    &tree.children[1],
-                    prev_layout,
-                    cursor,
-                    viewport,
-                    renderer,
-                );
-
-                if !matches!(interaction, mouse::Interaction::None) {
-                    return interaction;
-                }
-            }
-
-            {
-                let next_layout = children
-                    .next()
-                    .expect("Buttoned Pagination interaction missing next layout");
-
-                let interaction = self.next.mouse_interaction(
-                    &tree.children[2],
-                    next_layout,
-                    cursor,
-                    viewport,
-                    renderer,
-                );
-
-                if !matches!(interaction, mouse::Interaction::None) {
-                    return interaction;
-                }
-            }
-
-            mouse::Interaction::None
-        }
-    }
-
-    impl<'a, Message, Theme, Renderer> From<Buttoned<'a, Message, Theme, Renderer>>
-        for Element<'a, Message, Theme, Renderer>
-    where
-        Message: 'a,
-        Theme: 'a + Catalog,
-        Renderer: 'a + text::Renderer,
-    {
-        fn from(value: Buttoned<'a, Message, Theme, Renderer>) -> Self {
-            Element::new(value)
-        }
-    }
-
-    #[derive(Clone)]
-    pub(super) enum ButtonedEvent {
-        Page(Page),
-        Next,
-        Previous,
-    }
-
-    pub trait Catalog: super::Catalog + button::Catalog + iced::widget::text::Catalog {
-        fn default_pagination<'a>() -> <Self as super::Catalog>::Class<'a> {
-            <Self as super::Catalog>::default()
-        }
-
-        fn default_button<'a>() -> <Self as button::Catalog>::Class<'a> {
-            <Self as button::Catalog>::default()
-        }
-    }
-
-    impl<T> Catalog for T where T: super::Catalog + button::Catalog + iced::widget::text::Catalog {}
 }

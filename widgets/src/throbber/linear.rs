@@ -2,12 +2,13 @@
 use iced::advanced::layout;
 use iced::advanced::renderer;
 use iced::advanced::widget::tree::{self, Tree};
-use iced::advanced::{self, Layout, Shell, Widget};
+use iced::advanced::widget::{Meta, Widget};
+use iced::advanced::{self, Layout, Shell};
 use iced::animation::{Animation, Easing};
 use iced::mouse;
 use iced::time::Instant;
 use iced::window;
-use iced::{Background, Color, Element, Event, Length, Rectangle, Size};
+use iced::{Background, Color, Event, Length, Rectangle, Size};
 
 use std::time::Duration;
 
@@ -101,6 +102,8 @@ impl State {
     }
 }
 
+impl<Theme: Catalog> Meta for Linear<'_, Theme> {}
+
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Linear<'a, Theme>
 where
     Message: Clone,
@@ -122,20 +125,15 @@ where
         }
     }
 
-    fn layout(
-        &mut self,
-        _tree: &mut Tree,
-        _renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        layout::atomic(limits, self.width, self.height)
+    fn layout(&mut self, tree: &mut Tree, _renderer: &Renderer, limits: &layout::Limits) {
+        tree.size = layout::atomic(limits, self.width, self.height)
     }
 
     fn update(
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        _layout: Layout<'_>,
+        _layout: Layout,
         _cursor: mouse::Cursor,
         _renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
@@ -144,9 +142,10 @@ where
         let state = tree.state.downcast_mut::<State>();
 
         if let Event::Window(window::Event::RedrawRequested(now)) = event
-            && state.animation.is_animating(*now) {
-                shell.request_redraw();
-            }
+            && state.animation.is_animating(*now)
+        {
+            shell.request_redraw();
+        }
     }
 
     fn draw(
@@ -155,7 +154,7 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         _style: &renderer::Style,
-        layout: Layout<'_>,
+        layout: Layout,
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
@@ -201,17 +200,6 @@ where
             },
             Background::Color(style.bar_color),
         );
-    }
-}
-
-impl<'a, Message, Theme, Renderer> From<Linear<'a, Theme>> for Element<'a, Message, Theme, Renderer>
-where
-    Message: Clone + 'a,
-    Theme: Catalog + 'a,
-    Renderer: iced::advanced::Renderer + 'a,
-{
-    fn from(linear: Linear<'a, Theme>) -> Self {
-        Self::new(linear)
     }
 }
 

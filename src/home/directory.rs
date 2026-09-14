@@ -1,14 +1,10 @@
 use super::{HomeMessage, Layout, MovieItem, PageKind, ShowItem, ViewMessage};
-use crate::Element;
-use crate::utils::Scroll;
+use crate::Widget;
+use crate::utils::{Scroll, scroll_to};
 use iced::{
     Length, Padding, Task,
     time::Instant,
-    widget::{
-        Column, column, grid,
-        operation::{self},
-        scrollable,
-    },
+    widget::{Column, column, grid, scrollable},
 };
 
 use registry::models::{Directory, DirectoryId, ItemId};
@@ -16,7 +12,7 @@ use std::iter::Peekable;
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    Scroll(scrollable::Viewport),
+    Scroll(scrollable::Scroll),
     PlayItem(ItemId),
     HoveredItem(bool, ItemId),
     ShownItem(bool, ItemId),
@@ -44,7 +40,7 @@ impl DirectoryPage {
     pub fn boot(dir: DirectoryId) -> (Self, Task<DirectoryMessage>) {
         let new = Self::new(dir);
 
-        let scroll = operation::scroll_to(
+        let scroll = scroll_to(
             new.scroll.id.clone(),
             scrollable::AbsoluteOffset::<f32>::default(),
         )
@@ -68,8 +64,8 @@ impl DirectoryPage {
         }
 
         match message.message {
-            Message::Scroll(viewport) => {
-                self.scroll.offset = viewport.absolute_offset();
+            Message::Scroll(scroll) => {
+                self.scroll.offset = scroll.destination().absolute_offset();
                 None
             }
             Message::PlayItem(item) => {
@@ -115,16 +111,16 @@ impl DirectoryPage {
         _dir: &'a Directory,
         movies: Peekable<impl Iterator<Item = &'a MovieItem>>,
         shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
-    ) -> Element<'a, DirectoryMessage> {
+    ) -> impl Widget<DirectoryMessage> + 'a {
         let content = match layout {
-            Layout::List => self.list(now, movies, shows),
-            Layout::Grid => self.grid(now, movies, shows),
-            Layout::Compact => self.compact(now, movies, shows),
+            Layout::List => self.list(now, movies, shows).boxed(),
+            Layout::Grid => self.grid(now, movies, shows).boxed(),
+            Layout::Compact => self.compact(now, movies, shows).boxed(),
         };
 
         let content = column!(content).spacing(10).width(Length::Fill);
 
-        content.into()
+        content
     }
 
     fn list<'a>(
@@ -132,7 +128,7 @@ impl DirectoryPage {
         now: Instant,
         mut movies: Peekable<impl Iterator<Item = &'a MovieItem>>,
         mut shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
-    ) -> Element<'a, DirectoryMessage> {
+    ) -> impl Widget<DirectoryMessage> + 'a {
         let id = self.id;
 
         let content = Column::new()
@@ -143,8 +139,6 @@ impl DirectoryPage {
             content
         } else {
             let movies = {
-                
-
                 {
                     let content =
                         movies.map(|movie| movie.list(now, add, select, hover, shown, play));
@@ -153,15 +147,13 @@ impl DirectoryPage {
                 }
             };
 
-            content.push(movies)
+            content.push(movies.boxed())
         };
 
         let content = if shows.peek().is_none() {
             content
         } else {
             let shows = {
-                
-
                 {
                     let content =
                         shows.map(|thumbnail| thumbnail.list(now, add, select, hover, shown, play));
@@ -170,15 +162,14 @@ impl DirectoryPage {
                 }
             };
 
-            content.push(shows)
+            content.push(shows.boxed())
         };
 
-        let content: Element<'_, Message> = scrollable(content)
+        let content = scrollable(content)
             .auto_scroll(true)
             .spacing(0.5)
             .id(self.scroll.id.clone())
-            .on_scroll(Message::Scroll)
-            .into();
+            .on_scroll(Message::Scroll);
 
         content.map(move |message| DirectoryMessage { id, message })
     }
@@ -188,7 +179,7 @@ impl DirectoryPage {
         now: Instant,
         mut movies: Peekable<impl Iterator<Item = &'a MovieItem>>,
         mut shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
-    ) -> Element<'a, DirectoryMessage> {
+    ) -> impl Widget<DirectoryMessage> + 'a {
         let id = self.id;
 
         let content = Column::new()
@@ -199,8 +190,6 @@ impl DirectoryPage {
             content
         } else {
             let movies = {
-                
-
                 {
                     let content = movies
                         .map(|thumbnail| thumbnail.compact(now, add, select, hover, shown, play));
@@ -209,14 +198,13 @@ impl DirectoryPage {
                 }
             };
 
-            content.push(movies)
+            content.push(movies.boxed())
         };
 
         let content = if shows.peek().is_none() {
             content
         } else {
             let shows = {
-                
                 {
                     let content = shows
                         .map(|thumbnail| thumbnail.compact(now, add, select, hover, shown, play));
@@ -225,15 +213,14 @@ impl DirectoryPage {
                 }
             };
 
-            content.push(shows)
+            content.push(shows.boxed())
         };
 
-        let content: Element<'_, Message> = scrollable(content)
+        let content = scrollable(content)
             .auto_scroll(true)
             .spacing(0.5)
             .id(self.scroll.id.clone())
-            .on_scroll(Message::Scroll)
-            .into();
+            .on_scroll(Message::Scroll);
 
         content.map(move |message| DirectoryMessage { id, message })
     }
@@ -243,7 +230,7 @@ impl DirectoryPage {
         now: Instant,
         mut movies: Peekable<impl Iterator<Item = &'a MovieItem>>,
         mut shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
-    ) -> Element<'a, DirectoryMessage> {
+    ) -> impl Widget<DirectoryMessage> + 'a {
         let id = self.id;
 
         let content = Column::new().spacing(40.0).padding([16, 16]);
@@ -254,47 +241,42 @@ impl DirectoryPage {
             let movies = {
                 let movies = movies.map(|movie| movie.card(now, add, select, hover, shown, play));
 
-                
-
                 grid(movies)
-                        .spacing(16)
-                        .fluid(MovieItem::WIDTH)
-                        .height(if self.movies_shown {
-                            grid::aspect_ratio(MovieItem::WIDTH, MovieItem::HEIGHT)
-                        } else {
-                            grid::Sizing::EvenlyDistribute(Length::Fixed(0.0))
-                        })
+                    .spacing(16)
+                    .fluid(MovieItem::WIDTH)
+                    .height(if self.movies_shown {
+                        grid::aspect_ratio(MovieItem::WIDTH, MovieItem::HEIGHT)
+                    } else {
+                        grid::Sizing::EvenlyDistribute(Length::Fixed(0.0))
+                    })
             };
-            content.push(movies)
+            content.push(movies.boxed())
         };
 
         let content = if shows.peek().is_none() {
             content
         } else {
-            let shows =
-                {
-                    let shows = shows.map(|show| show.card(now, add, select, hover, shown, play));
+            let shows = {
+                let shows = shows.map(|show| show.card(now, add, select, hover, shown, play));
 
-                    
+                grid(shows)
+                    .spacing(16)
+                    .fluid(ShowItem::WIDTH)
+                    .height(if self.shows_shown {
+                        grid::aspect_ratio(ShowItem::WIDTH, ShowItem::HEIGHT)
+                    } else {
+                        grid::Sizing::EvenlyDistribute(Length::Fixed(0.0))
+                    })
+            };
 
-                    grid(shows).spacing(16).fluid(ShowItem::WIDTH).height(
-                        if self.shows_shown {
-                            grid::aspect_ratio(ShowItem::WIDTH, ShowItem::HEIGHT)
-                        } else {
-                            grid::Sizing::EvenlyDistribute(Length::Fixed(0.0))
-                        },
-                    )
-                };
-
-            content.push(shows)
+            content.push(shows.boxed())
         };
 
-        let content: Element<'_, Message> = scrollable(content)
+        let content = scrollable(content)
             .auto_scroll(true)
             .id(self.scroll.id.clone())
             .height(Length::Fill)
-            .on_scroll(Message::Scroll)
-            .into();
+            .on_scroll(Message::Scroll);
 
         content.map(move |message| DirectoryMessage { id, message })
     }
@@ -304,7 +286,7 @@ impl DirectoryPage {
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {
-        operation::scroll_to(self.scroll.id.clone(), self.scroll.offset)
+        scroll_to(self.scroll.id.clone(), self.scroll.offset)
     }
 }
 

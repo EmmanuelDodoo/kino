@@ -12,3 +12,6 @@ rand.workspace = true
 rusqlite.workspace = true
 tracing.workspace = true
 uuid = { version = "1.18", features = ["std", "v7"] }
+
+[lints]
+workspace = true

@@ -1,24 +1,22 @@
 use super::{HomeMessage, shared::*};
-use crate::Element;
 use crate::theme::{self, Theme};
 use crate::utils::typo;
-use crate::utils::{Scroll, icons, typo::*};
+use crate::utils::{Scroll, icons, scroll_to, typo::*};
+use crate::{Element, Widget};
 use iced::{
     Color, Length, Task,
     alignment::Vertical,
     animation::Animation,
     task,
     time::Instant,
-    widget::{
-        self, button, column, container, grid, operation, row, scrollable, space, stack, text,
-    },
+    widget::{self, button, column, container, grid, row, scrollable, space, stack, text},
 };
 
 use registry::models::{self, Wish, WishId, WishKind};
 
 #[derive(Debug, Clone)]
 pub enum WishlistMessage {
-    Scroll(scrollable::Viewport),
+    Scroll(scrollable::Scroll),
     Hover(WishId, bool),
     Shown(WishId, bool),
     New,
@@ -36,7 +34,7 @@ pub struct Wishlist {
 impl Wishlist {
     pub fn boot() -> (Self, Task<WishlistMessage>) {
         let (new, id) = Self::new();
-        let scroll = operation::scroll_to(id, scrollable::AbsoluteOffset::<f32>::default());
+        let scroll = scroll_to(id, scrollable::AbsoluteOffset::<f32>::default());
 
         (new, scroll)
     }
@@ -62,8 +60,8 @@ impl Wishlist {
                 Some(msg)
             }
             WishlistMessage::Shown(_, _) => None,
-            WishlistMessage::Scroll(viewport) => {
-                self.scroll.offset = viewport.absolute_offset();
+            WishlistMessage::Scroll(scroll) => {
+                self.scroll.offset = scroll.destination().absolute_offset();
                 None
             }
             WishlistMessage::New => Some(HomeMessage::OpenView(super::ViewMessage::Wish(None))),
@@ -80,7 +78,7 @@ impl Wishlist {
         &self,
         wishlist: impl Iterator<Item = &'a WishThumbnail>,
         now: Instant,
-    ) -> Element<'a, WishlistMessage> {
+    ) -> impl Widget<WishlistMessage> + 'a {
         let add = {
             let btn = button(typo::medium("New"))
                 .style(theme::button::text_primary)
@@ -110,11 +108,11 @@ impl Wishlist {
             .height(Length::Fill)
             .padding(10);
 
-        content.into()
+        content
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {
-        operation::scroll_to(self.scroll.id.clone(), self.scroll.offset)
+        scroll_to(self.scroll.id.clone(), self.scroll.offset)
     }
 }
 
@@ -210,7 +208,7 @@ impl WishThumbnail {
         }
     }
 
-    fn card(&self, now: Instant) -> Element<'_, WishlistMessage> {
+    fn card(&self, now: Instant) -> impl Widget<WishlistMessage> {
         let background_inter = if self.item.completed {
             1.0
         } else {
@@ -245,10 +243,14 @@ impl WishThumbnail {
 
         let color = move |theme: &Theme| {
             if sample.is_some() {
-                text::Style { color: sample }
+                text::Style {
+                    color: sample,
+                    selection: None,
+                }
             } else {
                 text::Style {
                     color: Some(theme.schema().primary.strong.text),
+                    selection: None,
                 }
             }
         };
@@ -311,9 +313,9 @@ impl WishThumbnail {
                     container::background(color)
                 });
 
-            stack![content, curtain].into()
+            stack![content, curtain].boxed()
         } else {
-            content.into()
+            content.boxed()
         }
     }
 
@@ -347,14 +349,15 @@ impl WishThumbnail {
         row!(ratings, space::horizontal(), right)
             .width(Length::Fill)
             .align_y(Vertical::Center)
-            .into()
+            .boxed()
     }
 
-    pub fn modal(&self, now: Instant) -> Element<'_, WishlistMessage> {
+    pub fn modal(&self, now: Instant) -> impl Widget<WishlistMessage> {
         use iced::ContentFit;
 
         let primary_text = |theme: &Theme| text::Style {
             color: Some(theme.schema().primary.base.color),
+            selection: None,
         };
 
         let poster = {
@@ -386,7 +389,7 @@ impl WishThumbnail {
             let color = self.sample_color;
             let tag = sized_bold(tag, H8).color_maybe(color);
 
-            let name = sized_medium(&self.item.name, H6);
+            let name = sized_medium(&self.item.name, H6).selectable(true);
 
             column!(tag, name).spacing(4)
         };
@@ -396,13 +399,13 @@ impl WishThumbnail {
                 WishKind::Movie { tags, .. } => tags_row(tags),
                 WishKind::Show { tags, .. } => tags_row(tags),
                 WishKind::Season { number, .. } => {
-                    h8(format!("Season {number}")).style(primary_text).into()
+                    h8(format!("Season {number}")).style(primary_text).boxed()
                 }
 
                 WishKind::Episode { season, number, .. } => {
                     h8(format!("Season {season} Episode {number}"))
                         .style(primary_text)
-                        .into()
+                        .boxed()
                 }
             };
 
@@ -414,7 +417,8 @@ impl WishThumbnail {
         let title = column!(name, details).spacing(8);
 
         let overview = {
-            let overview = container(regular(&self.item.synopsis)).height(Length::Fit.max(300));
+            let overview = container(regular(&self.item.synopsis).selectable(true))
+                .height(Length::Fit.max(300));
 
             scrollable(overview)
         };
@@ -422,6 +426,7 @@ impl WishThumbnail {
         let actions = {
             let edit = icon_button(icons::RENAME, "Edit", |theme| text::Style {
                 color: Some(theme.schema().secondary.base.color),
+                selection: None,
             })
             .on_press(WishlistMessage::Edit(self.item.id));
 
@@ -442,7 +447,10 @@ impl WishThumbnail {
                         schema.success.base.color
                     };
 
-                    text::Style { color: Some(color) }
+                    text::Style {
+                        color: Some(color),
+                        selection: None,
+                    }
                 })
                 .on_press(WishlistMessage::Complete(self.item.id))
             };
@@ -457,6 +465,7 @@ impl WishThumbnail {
 
             let delete = icon_button(icons::DELETE, "Delete", |theme| text::Style {
                 color: Some(theme.schema().danger.base.color),
+                selection: None,
             })
             .on_press(WishlistMessage::Delete(self.item.id, delete_name));
 
@@ -467,12 +476,12 @@ impl WishThumbnail {
 
         let content = column!(poster, title, overview, actions).spacing(36);
 
-        content.into()
+        content
     }
 }
 
 fn tags_row<'a, Message: 'a>(tags: &'a [String]) -> Element<'a, Message> {
-    let separator = || Element::from(text("•").line_height(1.0).size(H6));
+    let separator = || text("•").line_height(1.0).size(H6);
     let len = 3;
 
     let mut res = vec![];
@@ -481,23 +490,24 @@ fn tags_row<'a, Message: 'a>(tags: &'a [String]) -> Element<'a, Message> {
     for (i, tag) in tags.iter().enumerate().take(len) {
         let tag = h8(tag).style(|theme: &Theme| text::Style {
             color: Some(theme.schema().primary.base.color),
+            selection: None,
         });
 
-        res.push(Element::from(tag));
+        res.push(tag);
 
         if i < tag_len - 1 {
             res.push(separator())
         }
     }
 
-    row(res).align_y(Vertical::Center).spacing(3).into()
+    row(res).align_y(Vertical::Center).spacing(3).boxed()
 }
 
 fn icon_button<'a, Message: 'a + Clone>(
     icon: char,
     label: &'a str,
     style: impl Fn(&Theme) -> text::Style + 'a,
-) -> button::Button<'a, Message, Theme> {
+) -> button::Button<'a, Message, impl Widget<Message>, Theme> {
     let icon = icons::icon(icon).size(P).style(style);
 
     button(

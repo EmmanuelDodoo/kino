@@ -6,7 +6,7 @@ use iced::{
     Element, Length, Point, Rectangle, Renderer, Size, Vector,
     advanced::{
         Layout, Shell, layout, overlay, renderer, shell,
-        widget::{self, Operation, Tree},
+        widget::{self, Meta, Operation, Tree, Widget},
     },
     alignment::{Alignment, Vertical},
     event::Event,
@@ -15,8 +15,6 @@ use iced::{
     widget::{button, container, row, space, text},
     window,
 };
-
-use iced::advanced::Widget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 /// The status for a [`Toast`].
@@ -83,7 +81,7 @@ pub struct Settings {
 }
 
 pub fn manager<'a, Message, Theme>(
-    content: impl Into<Element<'a, Message, Theme>>,
+    content: impl Widget<Message, Theme, Renderer> + 'a,
     toasts: &'a [Toast],
     on_close: impl Fn(usize) -> Message + 'a,
     settings: Settings,
@@ -98,7 +96,7 @@ where
 /// A widget for displaying toasts on top of content
 pub struct Manager<'a, Message, Theme = iced::Theme>
 where
-    Message: 'a + Clone,
+    Message: 'a,
     Theme: 'a + Catalog,
 {
     content: Element<'a, Message, Theme>,
@@ -114,7 +112,7 @@ where
 {
     /// Creates a new [`Manager`].
     pub fn new(
-        content: impl Into<Element<'a, Message, Theme>>,
+        content: impl Widget<Message, Theme, Renderer> + 'a,
         toasts: &'a [Toast],
         on_close: impl Fn(usize) -> Message + 'a,
         settings: Settings,
@@ -155,12 +153,12 @@ where
                 .clip(true)
                 .height(Length::Shrink)
                 .padding([5.0, 5.0])
-                .into()
+                ._boxed()
             })
             .collect();
 
         Self {
-            content: content.into(),
+            content: content._boxed(),
             toasts,
             timeout: 3,
             on_close: Box::new(on_close),
@@ -174,37 +172,34 @@ where
     }
 }
 
+impl<Message, Theme: Catalog> Meta for Manager<'_, Message, Theme> {}
+
 impl<'a, Message, Theme> Widget<Message, Theme, Renderer> for Manager<'a, Message, Theme>
 where
     Message: 'a + Clone,
     Theme: 'a + Catalog,
 {
     fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
+        self.content.size()
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        self.content
-            .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits)
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
+        self.content.layout(&mut tree.children[0], renderer, limits);
+
+        tree.size = tree.children[0].size;
     }
 
     fn tag(&self) -> widget::tree::Tag {
-        struct Marker;
-        widget::tree::Tag::of::<Marker>()
+        widget::tree::Tag::of::<State>()
     }
 
     fn state(&self) -> widget::tree::State {
-        widget::tree::State::new(Vec::<Option<Instant>>::new())
+        widget::tree::State::new(State::new())
     }
 
     fn diff(&mut self, tree: &mut Tree) {
-        let instants = tree.state.downcast_mut::<Vec<Option<Instant>>>();
+        let state = tree.state.downcast_mut::<State>();
+        let instants = &mut state.instants;
 
         // Invalidating removed instants to None allows us to remove
         // them here so that diffing for removed / new toast instants
@@ -234,15 +229,17 @@ where
     fn operate(
         &mut self,
         state: &mut Tree,
-        layout: Layout<'_>,
+        layout: Layout,
+        viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        operation.container(None, layout.bounds());
+        operation.container(None, layout.bounds(), viewport);
         operation.traverse(&mut |operation| {
-            self.content.as_widget_mut().operate(
+            self.content.operate(
                 &mut state.children[0],
                 layout,
+                viewport,
                 renderer,
                 operation,
             );
@@ -253,13 +250,13 @@ where
         &mut self,
         state: &mut Tree,
         event: &Event,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        self.content.as_widget_mut().update(
+        self.content.update(
             &mut state.children[0],
             event,
             layout,
@@ -276,11 +273,11 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.content.as_widget().draw(
+        self.content.draw(
             &state.children[0],
             renderer,
             theme,
@@ -294,84 +291,98 @@ where
     fn mouse_interaction(
         &self,
         state: &Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(
-            &state.children[0],
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        )
+        self.content
+            .mouse_interaction(&state.children[0], layout, cursor, viewport, renderer)
     }
 
     fn overlay<'b>(
         &'b mut self,
-        state: &'b mut Tree,
-        layout: Layout<'b>,
+        tree: &'b mut Tree,
+        layout: Layout,
         renderer: &Renderer,
         viewport: &Rectangle,
         translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        let instants = state.state.downcast_mut::<Vec<Option<Instant>>>();
+        window: Size,
+    ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
+        let state = tree.state.downcast_mut::<State>();
+        let State { instants, cache } = state;
 
-        let (content_state, toasts_state) = state.children.split_at_mut(1);
+        let (content_state, toasts_state) = tree.children.split_at_mut(1);
 
-        let content = self.content.as_widget_mut().overlay(
+        let content = self.content.overlay(
             &mut content_state[0],
             layout,
             renderer,
             viewport,
             translation,
+            window,
         );
 
         let toasts = (!self.toasts.is_empty()).then(|| {
-            overlay::Element::new(Box::new(Overlay {
-                position: layout.bounds().position() + translation,
-                viewport: *viewport,
-                toasts: &mut self.toasts,
-                state: toasts_state,
+            overlay::Element::new(Box::new(Overlay::new(
+                toasts_state,
+                cache,
+                &mut self.toasts,
                 instants,
-                on_close: &self.on_close,
-                timeout_secs: self.timeout,
-            }))
+                &self.on_close,
+                self.timeout,
+                renderer,
+                layout.bounds().position() + translation,
+                window,
+            )))
         });
-        let overlays = content.into_iter().chain(toasts).collect::<Vec<_>>();
 
-        (!overlays.is_empty()).then(|| overlay::Group::with_children(overlays).overlay())
+        content.into_iter().chain(toasts).collect::<Vec<_>>()
     }
 }
 
-impl<'a, Message, Theme> From<Manager<'a, Message, Theme>> for Element<'a, Message, Theme>
-where
-    Message: 'a + Clone,
-    Theme: 'a + Catalog,
-{
-    fn from(value: Manager<'a, Message, Theme>) -> Self {
-        Element::new(value)
+struct State {
+    instants: Vec<Option<Instant>>,
+    cache: layout::flex::Cache,
+}
+
+impl State {
+    fn new() -> Self {
+        Self {
+            instants: Vec::<Option<Instant>>::new(),
+            cache: layout::flex::Cache::default(),
+        }
     }
 }
 
-struct Overlay<'a, 'b, Message, Theme> {
-    position: Point,
-    viewport: Rectangle,
-    toasts: &'b mut [Element<'a, Message, Theme>],
+struct Overlay<'a, 'b, Message, Theme, Renderer> {
+    layout: Layout,
+    toasts: &'b mut [Element<'a, Message, Theme, Renderer>],
     state: &'b mut [Tree],
     instants: &'b mut [Option<Instant>],
     on_close: &'b dyn Fn(usize) -> Message,
     timeout_secs: u64,
+    window: Size,
 }
 
-impl<Message, Theme> overlay::Overlay<Message, Theme, Renderer>
-    for Overlay<'_, '_, Message, Theme>
+impl<'a, 'b, Message, Theme, Renderer> Overlay<'a, 'b, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer + 'a,
 {
-    fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
-        let limits = layout::Limits::new(Size::ZERO, bounds);
+    fn new(
+        state: &'b mut [Tree],
+        cache: &'b mut layout::flex::Cache,
+        toasts: &'b mut [Element<'a, Message, Theme, Renderer>],
+        instants: &'b mut [Option<Instant>],
+        on_close: &'b dyn Fn(usize) -> Message,
+        timeout_secs: u64,
+        renderer: &Renderer,
+        position: Point,
+        window: Size,
+    ) -> Self {
+        let limits = layout::Limits::new(Size::ZERO, window);
 
-        layout::flex::resolve(
+        let size = layout::flex::resolve(
             layout::flex::Axis::Vertical,
             renderer,
             &limits,
@@ -380,16 +391,33 @@ impl<Message, Theme> overlay::Overlay<Message, Theme, Renderer>
             10.into(),
             10.0,
             Alignment::End,
-            self.toasts,
-            self.state,
-        )
-        .translate(Vector::new(self.position.x, self.position.y))
-    }
+            state,
+            toasts,
+            cache,
+        );
 
+        let layout = Layout::new(size).move_to(position);
+
+        Self {
+            layout,
+            toasts,
+            state,
+            instants,
+            on_close,
+            timeout_secs,
+            window,
+        }
+    }
+}
+
+impl<Message, Theme, Renderer> overlay::Overlay<Message, Theme, Renderer>
+    for Overlay<'_, '_, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
     fn update(
         &mut self,
         event: &Event,
-        layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
@@ -398,9 +426,9 @@ impl<Message, Theme> overlay::Overlay<Message, Theme, Renderer>
             // self.instants.iter_mut().zip(self.state.iter_mut()).enumerate().for_each(f);
             self.instants
                 .iter_mut()
-                .zip(layout.children())
+                .zip(self.layout.iter(self.state))
                 .enumerate()
-                .for_each(|(index, (maybe_instant, layout))| {
+                .for_each(|(index, (maybe_instant, (layout, _)))| {
                     if let Some(instant) = maybe_instant.as_mut() {
                         let remaining =
                             time::seconds(self.timeout_secs).saturating_sub(instant.elapsed());
@@ -415,19 +443,18 @@ impl<Message, Theme> overlay::Overlay<Message, Theme, Renderer>
                 });
         }
 
-        let viewport = layout.bounds();
+        let viewport = self.layout.bounds();
 
-        for (((child, state), layout), instant) in self
+        for ((child, (layout, state)), instant) in self
             .toasts
             .iter_mut()
-            .zip(self.state.iter_mut())
-            .zip(layout.children())
+            .zip(self.layout.iter_mut(self.state))
             .zip(self.instants.iter_mut())
         {
             let mut local_messages = shell::Bus::new();
             let mut local_shell = shell.local(&mut local_messages);
 
-            child.as_widget_mut().update(
+            child.update(
                 state,
                 event,
                 layout,
@@ -450,57 +477,40 @@ impl<Message, Theme> overlay::Overlay<Message, Theme, Renderer>
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
-        layout: Layout<'_>,
         cursor: mouse::Cursor,
     ) {
-        let viewport = layout.bounds();
+        let viewport = self.layout.bounds();
 
-        for ((child, state), layout) in self
-            .toasts
-            .iter()
-            .zip(self.state.iter())
-            .zip(layout.children())
-        {
-            child
-                .as_widget()
-                .draw(state, renderer, theme, style, layout, cursor, &viewport);
-        }
+        renderer.with_layer(Rectangle::with_size(self.window), |renderer| {
+            for (child, (layout, state)) in self.toasts.iter().zip(self.layout.iter(self.state)) {
+                child.draw(state, renderer, theme, style, layout, cursor, &viewport);
+            }
+        });
     }
 
-    fn operate(
-        &mut self,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn widget::Operation,
-    ) {
-        operation.container(None, layout.bounds());
+    fn operate(&mut self, renderer: &Renderer, operation: &mut dyn widget::Operation) {
+        let bounds = self.layout.bounds();
+
+        operation.container(None, bounds, &bounds);
+
         operation.traverse(&mut |operation| {
             self.toasts
                 .iter_mut()
-                .zip(self.state.iter_mut())
-                .zip(layout.children())
-                .for_each(|((child, state), layout)| {
-                    child
-                        .as_widget_mut()
-                        .operate(state, layout, renderer, operation);
+                .zip(self.layout.iter_mut(self.state))
+                .for_each(|(child, (layout, state))| {
+                    child.operate(state, layout, &bounds, renderer, operation);
                 });
         });
     }
 
-    fn mouse_interaction(
-        &self,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
+    fn mouse_interaction(&self, cursor: mouse::Cursor, renderer: &Renderer) -> mouse::Interaction {
+        let bounds = self.layout.bounds();
         self.toasts
             .iter()
-            .zip(self.state.iter())
-            .zip(layout.children())
-            .map(|((child, state), layout)| {
+            .zip(self.layout.iter(self.state))
+            .map(|(child, (layout, state))| {
                 child
-                    .as_widget()
-                    .mouse_interaction(state, layout, cursor, &self.viewport, renderer)
+                    .mouse_interaction(state, layout, cursor, &bounds, renderer)
                     .max(if cursor.is_over(layout.bounds()) {
                         mouse::Interaction::Idle
                     } else {

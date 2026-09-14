@@ -1,15 +1,13 @@
-use crate::Element;
 use crate::theme::{self, Theme};
+use crate::{Element, Widget};
 use core::variants;
 use iced::{
     Length, Padding, Subscription, Task,
     alignment::{Horizontal, Vertical},
     time::{Duration, Instant},
     widget::{
-        self, bottom, button, center, column, container, grid,
-        operation::{self, scroll_to},
-        pick_list, row, rule, scrollable, space, stack, text, text_editor, text_input,
-        tooltip as tp,
+        self, bottom, button, center, column, container, grid, operation, pick_list, popover, row,
+        rule, scrollable, space, stack, text, text_editor, text_input,
     },
     window,
 };
@@ -52,7 +50,7 @@ use registry::{
 
 use crate::app::{FetchId, Message, WishMessage};
 use crate::config::{HomeAction, Layout};
-use crate::utils::{Scroll, empty, icons, icons::*, picklist_handle, tooltip, typo::*};
+use crate::utils::{Scroll, empty, icons, icons::*, picklist_handle, scroll_to, tooltip, typo::*};
 
 use collection::{CollectionMessage, CollectionPage};
 use collections::{Collections, CollectionsMessage};
@@ -69,7 +67,6 @@ pub use series::{ShowItem, ShowItemTask};
 use series::{ShowPage, ShowPageMessage};
 use shared::{CollectionTask, CollectionThumbnail, Icon, SearchView, ThumbnailTaskKind};
 use shows::{TvShows, TvShowsMessage};
-use widgets::menu::{Position, menu};
 use widgets::{marquee, modal, throbber};
 pub use wishlist::WishThumbnailTask;
 use wishlist::{WishThumbnail, Wishlist, WishlistMessage};
@@ -986,7 +983,7 @@ pub enum HomeMessage {
     Goto(PageKind),
     NewCollection,
     None,
-    Scroll(scrollable::Viewport),
+    Scroll(scrollable::Scroll),
     RefreshContent,
     Hovered(ItemId, bool),
     Shown(ItemId, bool),
@@ -1003,6 +1000,7 @@ pub enum HomeMessage {
     GotoSeason(ShowId, u16),
     ScanShow(ShowId),
     ScanSeason(SeasonId),
+    SortsPopover,
 }
 
 pub struct Home {
@@ -1023,6 +1021,7 @@ pub struct Home {
 
     show_sorts: bool,
     show_filters: bool,
+    sorts_popover: bool,
 
     modal: ModalState,
 
@@ -1086,6 +1085,7 @@ impl Home {
 
             show_sorts: false,
             show_filters: false,
+            sorts_popover: false,
             state: State::Loading,
             scroll: Scroll::new(),
             collections: Vec::default(),
@@ -2596,7 +2596,9 @@ impl Home {
                                     state.search = filter.to_str().to_owned();
 
                                     operation::focus(state.text_input.clone()).chain(
-                                        operation::move_cursor_to_end(state.text_input.clone()),
+                                        operation::text_input::move_cursor_to_end(
+                                            state.text_input.clone(),
+                                        ),
                                     )
                                 }
                                 _ => {
@@ -2610,8 +2612,9 @@ impl Home {
                     SearchMessage::ClearFilter => {
                         state.filter = None;
 
-                        let focus = operation::focus(state.text_input.clone())
-                            .chain(operation::move_cursor_to_end(state.text_input.clone()));
+                        let focus = operation::focus(state.text_input.clone()).chain(
+                            operation::text_input::move_cursor_to_end(state.text_input.clone()),
+                        );
 
                         Task::batch([self.load(), focus])
                     }
@@ -3929,10 +3932,20 @@ impl Home {
             }
             HomeMessage::ToggleSort => {
                 self.show_sorts = !self.show_sorts;
+                if !self.show_sorts {
+                    self.sorts_popover = false;
+                }
                 Task::none()
             }
             HomeMessage::ToggleFilter => {
                 self.show_filters = !self.show_filters;
+                Task::none()
+            }
+            HomeMessage::SortsPopover => {
+                if self.show_sorts {
+                    self.sorts_popover = !self.sorts_popover;
+                }
+
                 Task::none()
             }
             HomeMessage::Filter(fsg) => {
@@ -4358,8 +4371,8 @@ impl Home {
                     }
                 }
             }
-            HomeMessage::Scroll(viewport) => {
-                self.scroll.offset = viewport.absolute_offset();
+            HomeMessage::Scroll(scroll) => {
+                self.scroll.offset = scroll.destination().absolute_offset();
                 Task::none()
             }
             HomeMessage::AddCollection(item, collection) => {
@@ -4445,7 +4458,7 @@ impl Home {
             .and_then(|kind| self.pages.get_mut(kind))
     }
 
-    fn side_no_dirs(&self) -> Element<'_, HomeMessage> {
+    fn side_no_dirs(&self) -> impl Widget<HomeMessage> {
         let current = self.current_page().map(|page| page.kind());
 
         let collections = self
@@ -4462,7 +4475,8 @@ impl Home {
                             .map(|kind| kind.is_collection(&collection.id))
                             .unwrap_or_default(),
                         Some(view_unicode(collection.view)),
-                    );
+                    )
+                    .boxed();
 
                     Some(content)
                 }
@@ -4476,7 +4490,8 @@ impl Home {
                             .map(|kind| kind.is_collection(&collection.id))
                             .unwrap_or_default(),
                         None,
-                    );
+                    )
+                    .boxed();
 
                     Some(content)
                 }
@@ -4507,13 +4522,16 @@ impl Home {
             ),
         )
         .extend(collections)
-        .push(icon_button(
-            icons::ADD,
-            "New collection",
-            HomeMessage::NewCollection,
-            false,
-            None,
-        ))
+        .push(
+            icon_button(
+                icons::ADD,
+                "New collection",
+                HomeMessage::NewCollection,
+                false,
+                None,
+            )
+            .boxed(),
+        )
         .spacing(16.0)
         .width(Length::Fill);
         let collections = scrollable(collections)
@@ -4554,10 +4572,10 @@ impl Home {
             .padding([0, 5])
             .height(Length::Fill);
 
-        content.into()
+        content
     }
 
-    fn side_dirs(&self) -> Element<'_, HomeMessage> {
+    fn side_dirs(&self) -> impl Widget<HomeMessage> {
         let current = self.current_page().map(|page| page.kind());
 
         let collections = self
@@ -4685,15 +4703,18 @@ impl Home {
         .padding([0, 5])
         .height(Length::Fill);
 
-        content.into()
+        content
     }
 
-    fn side(&self, show_dirs: bool) -> Element<'_, HomeMessage> {
+    fn side(&self, show_dirs: bool) -> impl Widget<HomeMessage> {
         let header = {
             let color = |theme: &Theme| {
                 let color = theme.schema().primary.base.color.scale_alpha(0.85);
 
-                text::Style { color: Some(color) }
+                text::Style {
+                    color: Some(color),
+                    selection: None,
+                }
             };
 
             let text = display("kino").style(color);
@@ -4706,9 +4727,9 @@ impl Home {
             )
         };
         let content = if show_dirs {
-            self.side_dirs()
+            self.side_dirs().boxed()
         } else {
-            self.side_no_dirs()
+            self.side_no_dirs().boxed()
         };
 
         let content = column!(header, space::vertical().height(24.0), content,)
@@ -4717,10 +4738,10 @@ impl Home {
 
         let content = container(content);
 
-        content.into()
+        content
     }
 
-    fn empty_recents<'a>(&self) -> Element<'a, HomeMessage> {
+    fn empty_recents<'a>(&self) -> impl Widget<HomeMessage> + 'a {
         let comment = sized_medium("Nothing yet", P);
 
         let directive = sized_regular("Add a media directory to get started", H7);
@@ -4733,7 +4754,7 @@ impl Home {
             .spacing(16)
             .align_x(Horizontal::Center);
 
-        center(content).into()
+        center(content)
     }
 
     fn recents<'a>(
@@ -4741,19 +4762,19 @@ impl Home {
         now: Instant,
         movies: &'a [MovieItem],
         shows: &'a [ShowItem],
-    ) -> Element<'a, HomeMessage> {
+    ) -> impl Widget<HomeMessage> + 'a {
         if movies.is_empty() && shows.is_empty() {
-            return self.empty_recents();
+            return self.empty_recents().boxed();
         }
 
-        let movies: Option<Element<'_, HomeMessage>> = if movies.is_empty() {
+        let movies = if movies.is_empty() {
             None
         } else {
             let label = h6("Recent Movies");
 
             let movies = movies.iter();
 
-            let movies: Element<'_, HomeMessage> = match self.layout {
+            let movies = match self.layout {
                 Layout::Grid => {
                     let content = movies.map(|thumbnail| {
                         thumbnail.card(
@@ -4770,7 +4791,7 @@ impl Home {
                         .spacing(16)
                         .fluid(MovieItem::WIDTH)
                         .height(grid::aspect_ratio(MovieItem::WIDTH, MovieItem::HEIGHT))
-                        .into()
+                        .boxed()
                 }
                 Layout::List => {
                     let content = movies.map(|thumbnail| {
@@ -4784,7 +4805,7 @@ impl Home {
                         )
                     });
 
-                    column(content).spacing(16.0).into()
+                    column(content).spacing(16.0).boxed()
                 }
                 Layout::Compact => {
                     let content = movies.map(|thumbnail| {
@@ -4798,16 +4819,16 @@ impl Home {
                         )
                     });
 
-                    column(content).spacing(16.0).into()
+                    column(content).spacing(16.0).boxed()
                 }
             };
 
             let content = column!(label, movies).spacing(10.0);
 
-            Some(content.into())
+            Some(content)
         };
 
-        let shows: Option<Element<'_, HomeMessage>> = if shows.is_empty() {
+        let shows = if shows.is_empty() {
             None
         } else {
             let label = h6("Recent Shows");
@@ -4831,7 +4852,7 @@ impl Home {
                         .spacing(16)
                         .fluid(ShowItem::WIDTH)
                         .height(grid::aspect_ratio(ShowItem::WIDTH, ShowItem::HEIGHT))
-                        .into()
+                        .boxed()
                 }
                 Layout::List => {
                     let content = shows.map(|thumbnail| {
@@ -4845,7 +4866,7 @@ impl Home {
                         )
                     });
 
-                    column(content).spacing(16.0).into()
+                    column(content).spacing(16.0).boxed()
                 }
                 Layout::Compact => {
                     let content = shows.map(|thumbnail| {
@@ -4859,13 +4880,13 @@ impl Home {
                         )
                     });
 
-                    column(content).spacing(16.0).into()
+                    column(content).spacing(16.0).boxed()
                 }
             };
 
             let content = column!(label, shows).spacing(10.0);
 
-            Some(content.into())
+            Some(content)
         };
 
         let content = if matches!(self.layout, Layout::Grid) {
@@ -4890,10 +4911,10 @@ impl Home {
             .on_scroll(HomeMessage::Scroll)
         };
 
-        content.into()
+        content.boxed()
     }
 
-    fn navigation(&self) -> Element<'_, HomeMessage> {
+    fn navigation(&self) -> impl Widget<HomeMessage> {
         let can_back = !self.backward.is_empty();
 
         let can_forward = !self.forward.is_empty();
@@ -4905,10 +4926,10 @@ impl Home {
         )
         .spacing(5.0);
 
-        navigation.into()
+        navigation
     }
 
-    fn filters_view(&self) -> Element<'_, HomeMessage> {
+    fn filters_view(&self) -> impl Widget<HomeMessage> {
         let size = H8;
         let padding = Padding::new(3.0).horizontal(7.0);
         let spacing = 3.0;
@@ -5079,7 +5100,7 @@ impl Home {
                 .padding(padding)
                 .on_press(HomeMessage::Filter(FilterMessage::Mode));
 
-            tooltip(button, "Filter combination mode", tp::Position::Bottom)
+            tooltip(button, "Filter combination mode")
         };
 
         let clear = button(sized_medium("Clear", H8))
@@ -5106,11 +5127,11 @@ impl Home {
         .align_y(Vertical::Center)
         .wrap();
 
-        content.into()
+        content
     }
 
     #[allow(clippy::const_is_empty)]
-    fn sort_view(&self) -> Element<'_, HomeMessage> {
+    fn sort_view(&self) -> impl Widget<HomeMessage> {
         let size = H8;
         let vertical_rule = || container(rule::vertical(2.0)).height(20.0);
         let view_sort = |sort: SortKind, position: Option<(usize, bool)>| {
@@ -5134,13 +5155,16 @@ impl Home {
                         .on_press(HomeMessage::Sort(SortMessage::ReverseSort(sort)))
                         .style(theme::button::text_primary);
 
-                    let content = row!(content, icon).spacing(2.0).align_y(Vertical::Center);
+                    let content = row!(content, icon)
+                        .spacing(2.0)
+                        .align_y(Vertical::Center)
+                        .boxed();
 
                     button(content)
                 }
                 None => {
                     let label = format!("{sort}");
-                    let content = sized_regular(label, size);
+                    let content = sized_regular(label, size).boxed();
 
                     button(content)
                 }
@@ -5159,7 +5183,7 @@ impl Home {
                 button::Style { border, ..default }
             });
 
-            Element::from(content)
+            content
         };
 
         let clear = button(h8("Clear"))
@@ -5172,27 +5196,30 @@ impl Home {
             .style(theme::button::text)
             .on_press(HomeMessage::Sort(SortMessage::ToggleReverse));
 
-        let base = icon(ELLIPSIS_HOR).size(size);
+        let base = button(icon(ELLIPSIS_HOR).size(size))
+            .on_press(HomeMessage::SortsPopover)
+            .style(theme::button::text);
 
-        let more: Element<'_, HomeMessage> = if SortKind::HIDDEN.is_empty() {
+        let more = if SortKind::HIDDEN.is_empty() {
             empty()
         } else {
-            let hidden = container(
-                column(SortKind::HIDDEN.iter().map(|sort| {
-                    let position = self.sort.position(*sort);
+            popover(
+                base,
+                self.sorts_popover.then(|| {
+                    container(
+                        column(SortKind::HIDDEN.iter().map(|sort| {
+                            let position = self.sort.position(*sort);
 
-                    view_sort(*sort, position)
-                }))
-                .spacing(8),
+                            view_sort(*sort, position)
+                        }))
+                        .spacing(8),
+                    )
+                    .style(theme::container::nb)
+                    .padding([3, 6])
+                }),
             )
-            .style(theme::container::nb)
-            .padding([3, 6]);
-
-            menu(base, hidden)
-                .auto_close(false)
-                .position(Position::Bottom)
-                .on_toggle(|_| HomeMessage::None)
-                .into()
+            .on_close(HomeMessage::SortsPopover)
+            .boxed()
         };
 
         row!(
@@ -5203,7 +5230,7 @@ impl Home {
             }))
             .spacing(5.0),
             if !SortKind::HIDDEN.is_empty() {
-                vertical_rule().into()
+                vertical_rule().boxed()
             } else {
                 empty()
             },
@@ -5218,12 +5245,10 @@ impl Home {
         )
         .align_y(Vertical::Center)
         .spacing(8.0)
-        .into()
     }
 
-    fn toolbar(&self) -> Element<'_, HomeMessage> {
+    fn toolbar(&self) -> impl Widget<HomeMessage> {
         let size = P;
-        let tp = tp::Position::Top;
 
         let filter = {
             let icon = if self.show_filters {
@@ -5246,7 +5271,6 @@ impl Home {
                     .on_press(HomeMessage::ToggleFilter)
                     .padding([5, 5]),
                 "Filter",
-                tp,
             )
         };
 
@@ -5271,20 +5295,19 @@ impl Home {
                     .on_press(HomeMessage::ToggleSort)
                     .padding([5, 5]),
                 "Sort",
-                tp,
             )
         };
 
-        let curr_filters: Element<'_, HomeMessage> = if !self.show_filters {
+        let curr_filters = if !self.show_filters {
             empty()
         } else {
-            self.filters_view()
+            self.filters_view().boxed()
         };
 
-        let curr_sorts: Element<'_, HomeMessage> = if !self.show_sorts {
+        let curr_sorts = if !self.show_sorts {
             empty()
         } else {
-            self.sort_view()
+            self.sort_view().boxed()
         };
 
         let left = row!(filter, sort).align_y(Vertical::Center).spacing(10.0);
@@ -5293,17 +5316,14 @@ impl Home {
             tooltip(
                 icons::sized_button(icons::REFRESH, size).on_press(HomeMessage::RefreshContent),
                 "Refresh",
-                tp
             ),
             tooltip(
                 icons::sized_button(icons::RAND, size).on_press(HomeMessage::Random),
                 "Random media",
-                tp
             ),
             tooltip(
                 icons::sized_button(self.layout.icon(), size).on_press(HomeMessage::ToggleLayout),
                 self.layout.to_string(),
-                tp
             ),
         )
         .align_y(Vertical::Center)
@@ -5312,13 +5332,13 @@ impl Home {
         let tools = row!(left, space::horizontal(), right).width(Length::Fill);
 
         let sorts_rule = if self.show_sorts {
-            rule::horizontal(0.75).into()
+            rule::horizontal(0.75).boxed()
         } else {
             empty()
         };
 
         let filters_rule = if self.show_filters {
-            rule::horizontal(0.75).into()
+            rule::horizontal(0.75).boxed()
         } else {
             empty()
         };
@@ -5332,10 +5352,10 @@ impl Home {
 
         let content = container(tools).width(Length::Fill);
 
-        content.into()
+        content
     }
 
-    fn content_area(&self, now: Instant) -> Element<'_, HomeMessage> {
+    fn content_area(&self, now: Instant) -> impl Widget<HomeMessage> {
         let (title, items, item_name) = match &self.state {
             State::Recent { shows, movies } => {
                 ("Recents".to_owned(), shows.len() + movies.len(), None)
@@ -5477,23 +5497,18 @@ impl Home {
             .map(|page| page.show_tools())
             .unwrap_or(true);
 
-        let status: Option<Element<'_, HomeMessage>> = if items > 0 || self.scanning {
+        let status = if items > 0 || self.scanning {
             let size = H8;
             let padding = Padding::new(3.0).right(10);
 
             let items = sized_medium(format!("{items} {item_name}"), size);
 
-            let scanning: Option<Element<'_, HomeMessage>> = if self.scanning {
+            let scanning = if self.scanning {
                 let label = sized_medium("Scanning Directories", size);
 
                 let throbber = throbber::circular().radius(20.0).bar_height(2.0);
 
-                Some(
-                    row!(throbber, label)
-                        .spacing(4.0)
-                        .align_y(Vertical::Center)
-                        .into(),
-                )
+                Some(row!(throbber, label).spacing(4.0).align_y(Vertical::Center))
             } else {
                 None
             };
@@ -5516,8 +5531,7 @@ impl Home {
                             border,
                             ..default
                         }
-                    })
-                    .into(),
+                    }),
             )
         } else {
             None
@@ -5527,35 +5541,47 @@ impl Home {
 
         let content = container(column!(
             top,
-            if show_tools { self.toolbar() } else { empty() },
+            if show_tools {
+                self.toolbar().boxed()
+            } else {
+                empty()
+            },
             content_area,
         ))
         .clip(true)
         .height(Length::Fill)
         .width(Length::Fill);
 
-        content.into()
+        content
     }
 
-    pub fn content(&self, now: Instant) -> Element<'_, HomeMessage> {
+    pub fn content(&self, now: Instant) -> impl Widget<HomeMessage> {
         match (&self.state, self.current_page()) {
-            (State::Loading, _) => center(throbber::circular().radius(60.0).bar_height(5.0)).into(),
-            (State::Recent { shows, movies }, Some(Page::Home)) => self.recents(now, movies, shows),
+            (State::Loading, _) => {
+                center(throbber::circular().radius(60.0).bar_height(5.0)).boxed()
+            }
+            (State::Recent { shows, movies }, Some(Page::Home)) => {
+                self.recents(now, movies, shows).boxed()
+            }
             (State::Shows(shows), Some(Page::Shows(page))) => page
                 .view(now, self.layout, shows.iter())
-                .map(HomeMessage::Shows),
+                .map(HomeMessage::Shows)
+                .boxed(),
             (State::Movies(movies), Some(Page::Movies(page))) => page
                 .view(now, self.layout, movies.iter())
-                .map(HomeMessage::Movies),
+                .map(HomeMessage::Movies)
+                .boxed(),
             (State::Collections(collections), Some(Page::Collections(page))) => page
                 .view(collections.iter(), now)
-                .map(HomeMessage::Collections),
+                .map(HomeMessage::Collections)
+                .boxed(),
             // todo: Needed?
-            (State::Collections(_), None) => center("Loading").into(),
-            (State::Wishlist(_), None) => center("Loading").into(),
-            (State::Wishlist(wishlist), Some(Page::Wishlist(page))) => {
-                page.view(wishlist.iter(), now).map(HomeMessage::Wishlist)
-            }
+            (State::Collections(_), None) => center("Loading").boxed(),
+            (State::Wishlist(_), None) => center("Loading").boxed(),
+            (State::Wishlist(wishlist), Some(Page::Wishlist(page))) => page
+                .view(wishlist.iter(), now)
+                .map(HomeMessage::Wishlist)
+                .boxed(),
             (
                 State::Episode {
                     episode,
@@ -5586,6 +5612,7 @@ impl Home {
                     subtitle,
                 )
                 .map(HomeMessage::EpisodePage)
+                .boxed()
             }
             (
                 State::Movie {
@@ -5610,6 +5637,7 @@ impl Home {
 
                 page.view(movie, memberships.iter().peekable(), video, audio, subtitle)
                     .map(HomeMessage::MoviePage)
+                    .boxed()
             }
             (
                 State::Season {
@@ -5628,7 +5656,8 @@ impl Home {
                     episodes.iter(),
                     memberships.iter().peekable(),
                 )
-                .map(HomeMessage::SeasonPage),
+                .map(HomeMessage::SeasonPage)
+                .boxed(),
             (
                 State::Show {
                     show,
@@ -5645,7 +5674,8 @@ impl Home {
                     seasons.iter(),
                     memberships.iter().peekable(),
                 )
-                .map(HomeMessage::ShowPage),
+                .map(HomeMessage::ShowPage)
+                .boxed(),
             (
                 State::Collection {
                     collection,
@@ -5669,7 +5699,8 @@ impl Home {
                     seasons.iter().peekable(),
                     episodes.iter().peekable(),
                 )
-                .map(HomeMessage::Collection),
+                .map(HomeMessage::Collection)
+                .boxed(),
             (State::Directory { dir, shows, movies }, Some(Page::Directory { dir: page, .. })) => {
                 page.view(
                     now,
@@ -5679,6 +5710,7 @@ impl Home {
                     shows.iter().peekable(),
                 )
                 .map(HomeMessage::Directory)
+                .boxed()
             }
             unreached => {
                 todo!("{unreached:?}")
@@ -5696,8 +5728,8 @@ impl Home {
         .style(theme::container::bb);
 
         fn modalize<'a>(
-            content: impl Into<Element<'a, HomeMessage>>,
-            overlay: impl Into<Element<'a, HomeMessage>>,
+            content: impl Widget<HomeMessage> + 'a,
+            overlay: impl Widget<HomeMessage> + 'a,
             toggle: bool,
         ) -> modal::Modal<'a, HomeMessage, Theme> {
             modal(content, overlay)
@@ -5707,164 +5739,164 @@ impl Home {
                 .on_blur(HomeMessage::CloseModal)
         }
 
-        fn default<'a>(content: impl Into<Element<'a, HomeMessage>>) -> Element<'a, HomeMessage> {
-            modalize(content, empty(), false).passthrough(true).into()
+        fn default<'a>(content: impl Widget<HomeMessage> + 'a) -> Element<'a, HomeMessage> {
+            modalize(content, empty(), false).passthrough(true).boxed()
         }
 
         match self.modal.view() {
             None => default(content),
-            Some((view, toggle)) => {
-                let modalize = |content, overlay| modalize(content, overlay, toggle);
-
-                match view {
-                    Modal::CollectionConfig(config) => modalize(content, draw_config(config)),
-                    Modal::Search(state, None) => modalize(
-                        content,
-                        draw_search(state, |id| HomeMessage::Goto(id.into()), theme, true),
+            Some((view, toggle)) => match view {
+                Modal::CollectionConfig(config) => modalize(content, draw_config(config), toggle),
+                Modal::Search(state, collection) => modalize(
+                    content,
+                    draw_search(state, *collection, theme, collection.is_none()),
+                    toggle,
+                ),
+                Modal::CollectionAdd(state) => modalize(
+                    content,
+                    draw_collection_add(
+                        state,
+                        self.collections.iter(),
+                        self.collections.is_empty(),
                     ),
-                    Modal::Search(state, Some(collection)) => modalize(
-                        content,
-                        draw_search(
-                            state,
-                            |item| HomeMessage::AddCollection(item, *collection),
-                            theme,
-                            false,
-                        ),
-                    ),
-                    Modal::CollectionAdd(state) => modalize(
-                        content,
-                        draw_collection_add(
-                            state,
-                            self.collections.iter(),
-                            self.collections.is_empty(),
-                        ),
-                    ),
-                    Modal::RemoveMedia { name, .. } => {
-                        modalize(content, draw_delete_confirm(name, HomeMessage::RemoveMedia))
-                    }
-                    Modal::RemoveCollection { name, .. } => modalize(
-                        content,
-                        draw_delete_confirm(name, HomeMessage::RemoveCollection),
-                    ),
-                    Modal::CollectionTriggers {
-                        itriggers,
-                        dtriggers,
-                        view_inserts,
-                        id: _id,
-                        removed_inserts: _removed_inserts,
-                        removed_deletes: _removed_deletes,
-                    } => modalize(
-                        content,
-                        draw_collection_triggers(*view_inserts, itriggers, dtriggers),
-                    ),
-                    Modal::Selection(selected) => {
-                        let selection =
-                            container(draw_selection(selected.len())).style(theme::container::dark);
+                    toggle,
+                ),
+                Modal::RemoveMedia { name, .. } => modalize(
+                    content,
+                    draw_delete_confirm(name, HomeMessage::RemoveMedia),
+                    toggle,
+                ),
+                Modal::RemoveCollection { name, .. } => modalize(
+                    content,
+                    draw_delete_confirm(name, HomeMessage::RemoveCollection),
+                    toggle,
+                ),
+                Modal::CollectionTriggers {
+                    itriggers,
+                    dtriggers,
+                    view_inserts,
+                    id: _id,
+                    removed_inserts: _removed_inserts,
+                    removed_deletes: _removed_deletes,
+                } => modalize(
+                    content,
+                    draw_collection_triggers(*view_inserts, itriggers, dtriggers),
+                    toggle,
+                ),
+                Modal::Selection(selected) => {
+                    let selection =
+                        container(draw_selection(selected.len())).style(theme::container::dark);
 
-                        modalize(content, selection.into())
-                            .passthrough(true)
-                            .on_blur_maybe(None)
-                            .style(|theme| {
-                                let default = theme::modal::default(theme);
-                                let blur = default.blur.scale_alpha(0.2);
+                    modalize(content, selection, toggle)
+                        .passthrough(true)
+                        .on_blur_maybe(None)
+                        .style(|theme| {
+                            let default = theme::modal::default(theme);
+                            let blur = default.blur.scale_alpha(0.2);
 
-                                modal::Style { blur }
-                            })
-                            .right()
-                    }
-                    Modal::WishNew(state) => modalize(content, draw_wishlist(state)),
-                    Modal::WishDrawer(id) => {
-                        let State::Wishlist(wishlist) = &self.state else {
-                            return default(content);
-                        };
-
-                        let Some(wish) = wishlist.iter().find(|wish| wish.item.id == *id) else {
-                            return default(content);
-                        };
-
-                        let overlay = draw_wish(wish, now);
-
-                        modalize(content, overlay)
-                    }
-                    Modal::RemoveWish { name, .. } => {
-                        modalize(content, draw_delete_confirm(name, HomeMessage::RemoveWish))
-                    }
-                    Modal::MovieEdit(state) => {
-                        let State::Movie {
-                            movie,
-                            subtitles,
-                            audio,
-                            videos,
-                            ..
-                        } = &self.state
-                        else {
-                            return default(content);
-                        };
-
-                        if movie.item.id != state.id {
-                            return default(content);
-                        }
-
-                        let dirs = self
-                            .directories
-                            .iter()
-                            .filter(|dir| matches!(dir.media_type, MediaType::Movies));
-
-                        modalize(
-                            content,
-                            draw_movie_edit(state, videos, audio, subtitles, dirs),
-                        )
+                            modal::Style { blur }
+                        })
                         .right()
-                    }
-                    Modal::ShowEdit(state) => {
-                        let State::Show { show, .. } = &self.state else {
-                            return default(content);
-                        };
-
-                        if show.item.id != state.id {
-                            return default(content);
-                        }
-
-                        let dirs = self
-                            .directories
-                            .iter()
-                            .filter(|dir| matches!(dir.media_type, MediaType::Shows));
-
-                        modalize(content, draw_show_edit(state, dirs)).right()
-                    }
-                    Modal::SeasonEdit(state) => {
-                        let State::Season { season, .. } = &self.state else {
-                            return default(content);
-                        };
-
-                        if season.item.id != state.id {
-                            return default(content);
-                        }
-
-                        modalize(content, draw_season_edit(state)).right()
-                    }
-                    Modal::EpisodeEdit(state) => {
-                        let State::Episode {
-                            episode,
-                            subtitles,
-                            audio,
-                            videos,
-                            ..
-                        } = &self.state
-                        else {
-                            return default(content);
-                        };
-
-                        if episode.item.id != state.id {
-                            return default(content);
-                        }
-
-                        modalize(content, draw_episode_edit(state, videos, audio, subtitles))
-                            .right()
-                    }
                 }
-                .into()
+                Modal::WishNew(state) => modalize(content, draw_wishlist(state), toggle),
+                Modal::WishDrawer(id) => {
+                    let State::Wishlist(wishlist) = &self.state else {
+                        return default(content);
+                    };
+
+                    let Some(wish) = wishlist.iter().find(|wish| wish.item.id == *id) else {
+                        return default(content);
+                    };
+
+                    let overlay = draw_wish(wish, now);
+
+                    modalize(content, overlay, toggle)
+                }
+                Modal::RemoveWish { name, .. } => modalize(
+                    content,
+                    draw_delete_confirm(name, HomeMessage::RemoveWish),
+                    toggle,
+                ),
+                Modal::MovieEdit(state) => {
+                    let State::Movie {
+                        movie,
+                        subtitles,
+                        audio,
+                        videos,
+                        ..
+                    } = &self.state
+                    else {
+                        return default(content);
+                    };
+
+                    if movie.item.id != state.id {
+                        return default(content);
+                    }
+
+                    let dirs = self
+                        .directories
+                        .iter()
+                        .filter(|dir| matches!(dir.media_type, MediaType::Movies));
+
+                    modalize(
+                        content,
+                        draw_movie_edit(state, videos, audio, subtitles, dirs),
+                        toggle,
+                    )
+                    .right()
+                }
+                Modal::ShowEdit(state) => {
+                    let State::Show { show, .. } = &self.state else {
+                        return default(content);
+                    };
+
+                    if show.item.id != state.id {
+                        return default(content);
+                    }
+
+                    let dirs = self
+                        .directories
+                        .iter()
+                        .filter(|dir| matches!(dir.media_type, MediaType::Shows));
+
+                    modalize(content, draw_show_edit(state, dirs), toggle).right()
+                }
+                Modal::SeasonEdit(state) => {
+                    let State::Season { season, .. } = &self.state else {
+                        return default(content);
+                    };
+
+                    if season.item.id != state.id {
+                        return default(content);
+                    }
+
+                    modalize(content, draw_season_edit(state), toggle).right()
+                }
+                Modal::EpisodeEdit(state) => {
+                    let State::Episode {
+                        episode,
+                        subtitles,
+                        audio,
+                        videos,
+                        ..
+                    } = &self.state
+                    else {
+                        return default(content);
+                    };
+
+                    if episode.item.id != state.id {
+                        return default(content);
+                    }
+
+                    modalize(
+                        content,
+                        draw_episode_edit(state, videos, audio, subtitles),
+                        toggle,
+                    )
+                    .right()
+                }
             }
+            .boxed(),
         }
     }
 
@@ -6765,7 +6797,7 @@ fn icon_button<'a>(
     message: HomeMessage,
     current: bool,
     right_icon: Option<char>,
-) -> Element<'a, HomeMessage> {
+) -> impl Widget<HomeMessage> + 'a {
     let size = H6;
     let icon = icons::icon(left_icon).size(size);
     let text = if current {
@@ -6784,7 +6816,7 @@ fn icon_button<'a>(
         Some(icon) => {
             let icon = icons::icon(icon).size(size);
 
-            content.push(icon)
+            content.push(icon.boxed())
         }
         None => content,
     };
@@ -6802,7 +6834,6 @@ fn icon_button<'a>(
     )
     .clip(true)
     .height(Length::Fit.max(56.0))
-    .into()
 }
 
 pub fn view_unicode(view: CollectionView) -> char {

@@ -3,28 +3,27 @@ use super::movie::MovieItem;
 use super::season::SeasonItem;
 use super::series::ShowItem;
 use super::{CollectionThumbnail, HomeMessage, Layout, PageKind, ViewMessage, view_unicode};
-use crate::Element;
+use crate::Widget;
 use crate::theme::{self, Theme};
 use crate::utils::icons::*;
 use crate::utils::typo::*;
-use crate::utils::{Scroll, icons};
+use crate::utils::{Scroll, icons, scroll_to};
 use iced::{
     Length, Padding, Task,
     alignment::Vertical,
     time::Instant,
     widget::{
-        Button, Column, button, column, container, grid,
-        operation::{self},
-        row, rule, scrollable, space, text,
+        Button, Column, button, column, container, grid, popover, row, rule, scrollable, space,
+        text,
     },
 };
 use registry::models::{CollectionId, CollectionView, collection::ItemId, collection::Items};
 use std::iter::Peekable;
-use widgets::{expandable, menu};
+use widgets::expandable;
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    Scroll(scrollable::Viewport),
+    Scroll(scrollable::Scroll),
     PlayItem(ItemId),
     HoveredItem(bool, ItemId),
     ShownItem(bool, ItemId),
@@ -40,6 +39,8 @@ pub enum Message {
     ToggleShows(bool),
     ToggleSeasons(bool),
     ToggleEpisodes(bool),
+    PopOverPlay,
+    PopOverDelete,
     None,
 }
 
@@ -57,6 +58,8 @@ pub struct CollectionPage {
     shows_shown: bool,
     seasons_shown: bool,
     episodes_shown: bool,
+    popover_play: bool,
+    popover_delete: bool,
 }
 
 impl CollectionPage {
@@ -65,7 +68,7 @@ impl CollectionPage {
 
         let new = Self::new(collection);
 
-        let scroll = operation::scroll_to(
+        let scroll = scroll_to(
             new.scroll.id.clone(),
             scrollable::AbsoluteOffset::<f32>::default(),
         )
@@ -82,6 +85,8 @@ impl CollectionPage {
             shows_shown: true,
             seasons_shown: true,
             episodes_shown: true,
+            popover_play: false,
+            popover_delete: false,
         }
     }
 
@@ -92,8 +97,8 @@ impl CollectionPage {
 
         match message.message {
             Message::None => None,
-            Message::Scroll(viewport) => {
-                self.scroll.offset = viewport.absolute_offset();
+            Message::Scroll(scroll) => {
+                self.scroll.offset = scroll.destination().absolute_offset();
                 None
             }
             Message::PlayItem(item) => {
@@ -170,6 +175,14 @@ impl CollectionPage {
 
                 None
             }
+            Message::PopOverPlay => {
+                self.popover_play = !self.popover_play;
+                None
+            }
+            Message::PopOverDelete => {
+                self.popover_delete = !self.popover_delete;
+                None
+            }
         }
     }
 
@@ -183,25 +196,25 @@ impl CollectionPage {
         shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
         seasons: Peekable<impl Iterator<Item = &'a SeasonItem>>,
         episodes: Peekable<impl Iterator<Item = &'a EpisodeItem>>,
-    ) -> Element<'a, CollectionMessage> {
+    ) -> impl Widget<CollectionMessage> + 'a {
         let id = self.id;
         let content = match layout {
-            Layout::List => self.list(now, movies, shows, seasons, episodes),
-            Layout::Grid => self.grid(now, movies, shows, seasons, episodes),
-            Layout::Compact => self.compact(now, movies, shows, seasons, episodes),
+            Layout::List => self.list(now, movies, shows, seasons, episodes).boxed(),
+            Layout::Grid => self.grid(now, movies, shows, seasons, episodes).boxed(),
+            Layout::Compact => self.compact(now, movies, shows, seasons, episodes).boxed(),
         }
         .map(move |message| CollectionMessage { id, message });
 
         let content = column!(self.top(collection, now), content).spacing(10);
 
-        content.into()
+        content
     }
 
     fn top<'a>(
         &self,
         collection: &'a CollectionThumbnail,
         now: Instant,
-    ) -> Element<'a, CollectionMessage> {
+    ) -> impl Widget<CollectionMessage> + 'a {
         let id = self.id;
 
         let img_height = CollectionThumbnail::HEIGHT;
@@ -209,7 +222,7 @@ impl CollectionPage {
         let img = collection.collage(now);
 
         let header = {
-            let title = container(h4(&collection.collection.name))
+            let title = container(h4(&collection.collection.name).selectable(true))
                 .clip(true)
                 .height(Length::Fit.max(56));
 
@@ -221,7 +234,7 @@ impl CollectionPage {
             let title = if matches!(collection.collection.view, CollectionView::Hidden) {
                 let view = icon(view_unicode(collection.collection.view)).size(H3);
 
-                title.push(view)
+                title.push(view.boxed())
             } else {
                 title
             };
@@ -231,7 +244,7 @@ impl CollectionPage {
                 .description
                 .as_deref()
                 .unwrap_or_default();
-            let description = container(regular(description))
+            let description = container(regular(description).selectable(true))
                 .clip(true)
                 .width(Length::Fit.max(750))
                 .height(Length::Fill);
@@ -239,28 +252,34 @@ impl CollectionPage {
             let play = {
                 let play = btn(id, PLAY, "Play", Message::Play(Items::All));
 
-                let base = container(icon(ELLIPSIS_VER).size(H7))
-                    .style(theme::container::bw)
+                let base = button(icon(ELLIPSIS_VER).size(H7))
+                    .style(theme::button::subtle_2)
+                    .on_press(CollectionMessage {
+                        id,
+                        message: Message::PopOverPlay,
+                    })
                     .padding([8, 3]);
 
-                let actions = column!(
-                    btn(id, PLAY, "Play movies", Message::Play(Items::Movies)),
-                    btn(id, PLAY, "Play shows", Message::Play(Items::Shows)),
-                    btn(id, PLAY, "Play seasons", Message::Play(Items::Seasons)),
-                    btn(id, PLAY, "Play episodes", Message::Play(Items::Episodes)),
+                let hidden = popover(
+                    base,
+                    self.popover_play.then(|| {
+                        let actions = column!(
+                            btn(id, PLAY, "Play movies", Message::Play(Items::Movies)),
+                            btn(id, PLAY, "Play shows", Message::Play(Items::Shows)),
+                            btn(id, PLAY, "Play seasons", Message::Play(Items::Seasons)),
+                            btn(id, PLAY, "Play episodes", Message::Play(Items::Episodes)),
+                        )
+                        .spacing(8);
+
+                        container(actions)
+                            .padding([8, 12])
+                            .style(theme::container::bordered)
+                    }),
                 )
-                .spacing(8);
-
-                let overlay = container(actions)
-                    .padding([8, 12])
-                    .style(theme::container::bordered);
-
-                let hidden = menu(base, overlay)
-                    .on_toggle(move |_| CollectionMessage {
-                        id,
-                        message: Message::None,
-                    })
-                    .position(menu::Position::Right);
+                .on_close(CollectionMessage {
+                    id,
+                    message: Message::PopOverPlay,
+                });
 
                 row!(play, hidden).spacing(2.0).align_y(Vertical::Center)
             };
@@ -272,28 +291,34 @@ impl CollectionPage {
                     Message::Remove(collection.collection.name.clone()),
                 );
 
-                let base = container(icon(ELLIPSIS_VER).size(H7))
-                    .style(theme::container::bw)
+                let base = button(icon(ELLIPSIS_VER).size(H7))
+                    .style(theme::button::subtle_2)
+                    .on_press(CollectionMessage {
+                        id,
+                        message: Message::PopOverDelete,
+                    })
                     .padding([8, 3]);
 
-                let actions = column!(
-                    delete_btn(id, "Remove movies", Message::Delete(Items::Movies)),
-                    delete_btn(id, "Remove shows", Message::Delete(Items::Shows)),
-                    delete_btn(id, "Remove seasons", Message::Delete(Items::Seasons)),
-                    delete_btn(id, "Remove episodes", Message::Delete(Items::Episodes)),
+                let hidden = popover(
+                    base,
+                    self.popover_delete.then(|| {
+                        let actions = column!(
+                            delete_btn(id, "Remove movies", Message::Delete(Items::Movies)),
+                            delete_btn(id, "Remove shows", Message::Delete(Items::Shows)),
+                            delete_btn(id, "Remove seasons", Message::Delete(Items::Seasons)),
+                            delete_btn(id, "Remove episodes", Message::Delete(Items::Episodes)),
+                        )
+                        .spacing(8);
+
+                        container(actions)
+                            .padding([8, 12])
+                            .style(theme::container::bordered)
+                    }),
                 )
-                .spacing(8);
-
-                let overlay = container(actions)
-                    .padding([8, 12])
-                    .style(theme::container::bordered);
-
-                let hidden = menu(base, overlay)
-                    .on_toggle(move |_| CollectionMessage {
-                        id,
-                        message: Message::None,
-                    })
-                    .position(menu::Position::Right);
+                .on_close(CollectionMessage {
+                    id,
+                    message: Message::PopOverDelete,
+                });
 
                 row!(delete, hidden).spacing(2.0).align_y(Vertical::Center)
             };
@@ -320,7 +345,7 @@ impl CollectionPage {
             .width(Length::Fill)
             .style(theme::container::bordered);
 
-        content.into()
+        content
     }
 
     fn list<'a>(
@@ -330,7 +355,7 @@ impl CollectionPage {
         mut shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
         mut seasons: Peekable<impl Iterator<Item = &'a SeasonItem>>,
         mut episodes: Peekable<impl Iterator<Item = &'a EpisodeItem>>,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message> + 'a {
         let content = Column::new()
             .spacing(40)
             .padding(Padding::new(10.0).bottom(0));
@@ -349,7 +374,7 @@ impl CollectionPage {
                 self.movie_expandable(movies)
             };
 
-            content.push(movies)
+            content.push(movies.boxed())
         };
 
         let content = if shows.peek().is_none() {
@@ -366,7 +391,7 @@ impl CollectionPage {
                 self.shows_expandable(shows)
             };
 
-            content.push(shows)
+            content.push(shows.boxed())
         };
 
         let content = if seasons.peek().is_none() {
@@ -383,7 +408,7 @@ impl CollectionPage {
                 self.seasons_expandable(seasons)
             };
 
-            content.push(seasons)
+            content.push(seasons.boxed())
         };
 
         let content = if episodes.peek().is_none() {
@@ -398,7 +423,7 @@ impl CollectionPage {
                 };
                 self.episodes_expandable(episodes)
             };
-            content.push(episodes)
+            content.push(episodes.boxed())
         };
 
         let content = scrollable(content)
@@ -407,7 +432,7 @@ impl CollectionPage {
             .id(self.scroll.id.clone())
             .on_scroll(Message::Scroll);
 
-        content.into()
+        content
     }
 
     fn compact<'a>(
@@ -417,7 +442,7 @@ impl CollectionPage {
         mut shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
         mut seasons: Peekable<impl Iterator<Item = &'a SeasonItem>>,
         mut episodes: Peekable<impl Iterator<Item = &'a EpisodeItem>>,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message> + 'a {
         let content = Column::new()
             .spacing(40)
             .padding(Padding::new(10.0).bottom(0));
@@ -436,7 +461,7 @@ impl CollectionPage {
                 self.movie_expandable(movies)
             };
 
-            content.push(movies)
+            content.push(movies.boxed())
         };
 
         let content = if shows.peek().is_none() {
@@ -452,7 +477,7 @@ impl CollectionPage {
                 self.shows_expandable(shows)
             };
 
-            content.push(shows)
+            content.push(shows.boxed())
         };
 
         let content = if seasons.peek().is_none() {
@@ -468,7 +493,7 @@ impl CollectionPage {
                 self.seasons_expandable(seasons)
             };
 
-            content.push(seasons)
+            content.push(seasons.boxed())
         };
 
         let content = if episodes.peek().is_none() {
@@ -483,7 +508,7 @@ impl CollectionPage {
                 };
                 self.episodes_expandable(episodes)
             };
-            content.push(episodes)
+            content.push(episodes.boxed())
         };
 
         let content = scrollable(content)
@@ -492,7 +517,7 @@ impl CollectionPage {
             .id(self.scroll.id.clone())
             .on_scroll(Message::Scroll);
 
-        content.into()
+        content
     }
 
     fn grid<'a>(
@@ -502,7 +527,7 @@ impl CollectionPage {
         mut shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
         mut seasons: Peekable<impl Iterator<Item = &'a SeasonItem>>,
         mut episodes: Peekable<impl Iterator<Item = &'a EpisodeItem>>,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message> + 'a {
         let content = Column::new()
             .spacing(40.0)
             .padding(Padding::ZERO.left(16).right(16).bottom(16));
@@ -525,7 +550,7 @@ impl CollectionPage {
 
                 self.movie_expandable(movies)
             };
-            content.push(movies)
+            content.push(movies.boxed())
         };
 
         let content = if shows.peek().is_none() {
@@ -546,7 +571,7 @@ impl CollectionPage {
                     self.shows_expandable(shows)
                 };
 
-            content.push(shows)
+            content.push(shows.boxed())
         };
 
         let content = if seasons.peek().is_none() {
@@ -567,7 +592,7 @@ impl CollectionPage {
                 self.seasons_expandable(seasons)
             };
 
-            content.push(seasons)
+            content.push(seasons.boxed())
         };
 
         let content = if episodes.peek().is_none() {
@@ -588,7 +613,7 @@ impl CollectionPage {
                 self.episodes_expandable(episodes)
             };
 
-            content.push(episodes)
+            content.push(episodes.boxed())
         };
 
         let content = scrollable(content)
@@ -597,7 +622,7 @@ impl CollectionPage {
             .height(Length::Fill)
             .on_scroll(Message::Scroll);
 
-        content.into()
+        content
     }
 
     pub fn show_tools(&self) -> bool {
@@ -605,59 +630,55 @@ impl CollectionPage {
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {
-        operation::scroll_to(self.scroll.id.clone(), self.scroll.offset)
+        scroll_to(self.scroll.id.clone(), self.scroll.offset)
     }
 
     pub fn movie_expandable<'a>(
         &self,
-        movies: impl Into<Element<'a, Message>>,
-    ) -> Element<'a, Message> {
+        movies: impl Widget<Message> + 'a,
+    ) -> impl Widget<Message> + 'a {
         let label = section_label("Movies", self.movies_shown);
 
         expandable(label, movies)
             .expanded(self.movies_shown)
             .on_expand(Message::ToggleMovies)
             .spacing(10.0)
-            .into()
     }
 
     pub fn shows_expandable<'a>(
         &self,
-        shows: impl Into<Element<'a, Message>>,
-    ) -> Element<'a, Message> {
+        shows: impl Widget<Message> + 'a,
+    ) -> impl Widget<Message> + 'a {
         let label = section_label("Shows", self.shows_shown);
 
         expandable(label, shows)
             .expanded(self.shows_shown)
             .on_expand(Message::ToggleShows)
             .spacing(10.0)
-            .into()
     }
 
     pub fn seasons_expandable<'a>(
         &self,
-        seasons: impl Into<Element<'a, Message>>,
-    ) -> Element<'a, Message> {
+        seasons: impl Widget<Message> + 'a,
+    ) -> impl Widget<Message> + 'a {
         let label = section_label("Seasons", self.seasons_shown);
 
         expandable(label, seasons)
             .expanded(self.seasons_shown)
             .on_expand(Message::ToggleSeasons)
             .spacing(10.0)
-            .into()
     }
 
     pub fn episodes_expandable<'a>(
         &self,
-        episodes: impl Into<Element<'a, Message>>,
-    ) -> Element<'a, Message> {
+        episodes: impl Widget<Message> + 'a,
+    ) -> impl Widget<Message> + 'a {
         let label = section_label("Episodes", self.episodes_shown);
 
         expandable(label, episodes)
             .expanded(self.episodes_shown)
             .on_expand(Message::ToggleEpisodes)
             .spacing(10.0)
-            .into()
     }
 }
 
@@ -666,7 +687,7 @@ fn btn<'a>(
     unicode: char,
     label: &'static str,
     message: Message,
-) -> Button<'a, CollectionMessage, Theme> {
+) -> Button<'a, CollectionMessage, impl Widget<CollectionMessage> + 'a, Theme> {
     button(
         row!(icon(unicode).size(P), sized_medium(label, H7))
             .spacing(10.0)
@@ -681,9 +702,10 @@ fn delete_btn<'a>(
     id: CollectionId,
     label: &'a str,
     message: Message,
-) -> Button<'a, CollectionMessage, Theme> {
+) -> Button<'a, CollectionMessage, impl Widget<CollectionMessage> + 'a, Theme> {
     let icon = icons::icon(DELETE).style(|theme: &Theme| text::Style {
         color: Some(theme.schema().danger.base.color),
+        selection: None,
     });
 
     button(
@@ -716,7 +738,7 @@ fn play(item: impl Into<ItemId>) -> Message {
     Message::PlayItem(item.into())
 }
 
-fn section_label<'a>(label: &'a str, shown: bool) -> Element<'a, Message> {
+fn section_label<'a>(label: &'a str, shown: bool) -> impl Widget<Message> + 'a {
     let shown = if shown { CHEV_UP } else { CHEV_DOWN };
     let icon = icon(shown).size(H6);
     let label = h6(label);
@@ -726,5 +748,4 @@ fn section_label<'a>(label: &'a str, shown: bool) -> Element<'a, Message> {
     column!(label, rule::horizontal(1.0))
         .spacing(4.0)
         .width(Length::Fill)
-        .into()
 }

@@ -1,15 +1,13 @@
 use super::{HomeMessage, PageKind, Scroll, ViewMessage, shared::*};
-use crate::Element;
 use crate::theme::{self, Theme};
-use crate::utils::empty;
 use crate::utils::icons::*;
 use crate::utils::typo::*;
+use crate::utils::{empty, scroll_to};
+use crate::{Element, Widget};
 use iced::{
     Animation, Color, ContentFit, Length, Padding, Task, task,
     time::Instant,
-    widget::{
-        self, column, container, image, image::Handle, operation, scrollable, space, stack, text,
-    },
+    widget::{self, column, container, image, image::Handle, scrollable, space, stack, text},
 };
 use registry::models::{
     Audio, CollectionId, Episode, EpisodeId, ItemId, Media, SeasonId, SimpleCollection, Subtitle,
@@ -25,7 +23,7 @@ pub enum Message {
     Goto(PageKind),
     GotoCollection(CollectionId),
     Sibbling(SeasonId, u16),
-    Scroll(scrollable::Viewport),
+    Scroll(scrollable::Scroll),
 }
 
 #[derive(Debug, Clone)]
@@ -43,7 +41,7 @@ pub struct EpisodePage {
 impl EpisodePage {
     pub fn boot(show: EpisodeId) -> (Self, Task<EpisodePageMessage>) {
         let (new, id) = Self::new(show);
-        let scroll = operation::scroll_to(id, scrollable::AbsoluteOffset::<f32>::default());
+        let scroll = scroll_to(id, scrollable::AbsoluteOffset::<f32>::default());
 
         (new, scroll)
     }
@@ -78,8 +76,8 @@ impl EpisodePage {
                 Some(HomeMessage::Goto(PageKind::Collection(collection)))
             }
             Message::Sibbling(season, number) => Some(HomeMessage::GotoEpisode(season, number)),
-            Message::Scroll(view) => {
-                self.scroll.offset = view.absolute_offset();
+            Message::Scroll(scroll) => {
+                self.scroll.offset = scroll.destination().absolute_offset();
                 None
             }
         }
@@ -92,7 +90,7 @@ impl EpisodePage {
         video: Option<&'a VideoInfo>,
         audio: Option<&'a Audio>,
         subtitle: Option<&'a Subtitle>,
-    ) -> Element<'a, EpisodePageMessage> {
+    ) -> impl Widget<EpisodePageMessage> + 'a {
         let id = self.id;
         let img = page_image(|width, height| episode.poster(width, height));
 
@@ -169,7 +167,7 @@ impl EpisodePage {
         video: Option<&'a VideoInfo>,
         audio: Option<&'a Audio>,
         subtitle: Option<&'a Subtitle>,
-    ) -> Element<'a, EpisodePageMessage> {
+    ) -> impl Widget<EpisodePageMessage> + 'a {
         let overlay = self.overlay(episode, memberships, video, audio, subtitle);
         let top = space::vertical();
 
@@ -179,7 +177,7 @@ impl EpisodePage {
 
         let content = stack![content, overlay];
 
-        content.into()
+        content
     }
 
     pub fn show_tools(&self) -> bool {
@@ -187,7 +185,7 @@ impl EpisodePage {
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {
-        operation::scroll_to(self.scroll.id.clone(), self.scroll.offset)
+        scroll_to(self.scroll.id.clone(), self.scroll.offset)
     }
 }
 
@@ -288,7 +286,7 @@ impl EpisodeItem {
                 .height(height)
                 .width(width)
                 .content_fit(ContentFit::Contain)
-                .into()
+                .boxed()
         };
 
         match &self.poster {
@@ -312,12 +310,12 @@ impl EpisodeItem {
                 .height(height)
                 .width(width)
                 .content_fit(ContentFit::Cover)
-                .into(),
+                .boxed(),
             None => container(empty())
                 .height(height)
                 .width(width)
                 .style(theme::container::dark)
-                .into(),
+                .boxed(),
         }
     }
 
@@ -353,7 +351,7 @@ impl EpisodeItem {
         on_hover: impl Fn(EpisodeId, bool) -> Message + 'a + Clone,
         on_show: impl Fn(EpisodeId, bool) -> Message + 'a,
         on_play: impl Fn(EpisodeId) -> Message + 'a,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message> + 'a {
         let background_inter = self.card.interpolate(0.0, 1.0, now);
         let icon_inter = self.icon.interpolate(0.0, 1.0, now);
 
@@ -362,10 +360,14 @@ impl EpisodeItem {
         let sample = self.sample_text;
         let duration = sized_medium(self.item.duration_full(), H8).style(move |theme: &Theme| {
             if sample.is_some() {
-                text::Style { color: sample }
+                text::Style {
+                    color: sample,
+                    selection: None,
+                }
             } else {
                 text::Style {
                     color: Some(theme.schema().primary.strong.text),
+                    selection: None,
                 }
             }
         });
@@ -404,7 +406,7 @@ impl EpisodeItem {
         on_hover: impl Fn(EpisodeId, bool) -> Message + 'a,
         on_show: impl Fn(EpisodeId, bool) -> Message + 'a,
         on_play: impl Fn(EpisodeId) -> Message + 'a,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message> + 'a {
         let unique = empty();
 
         let icon_inter = self.icon.interpolate(0.0, 1.0, now);
@@ -441,7 +443,7 @@ impl EpisodeItem {
         on_hover: impl Fn(EpisodeId, bool) -> Message + 'a,
         on_show: impl Fn(EpisodeId, bool) -> Message + 'a,
         on_play: impl Fn(EpisodeId) -> Message + 'a,
-    ) -> Element<'a, Message> {
+    ) -> impl Widget<Message> + 'a {
         let id = self.item.id;
 
         let compact = Compact {

@@ -1,23 +1,22 @@
 use iced::{
-    Color, Element, Event, Length, Pixels, Point, Rectangle, Size,
+    Color, Event, Length, Pixels, Point, Rectangle, Size,
     advanced::{
-        self, Widget, layout,
-        text::{self, LineHeight, Shaping, Wrapping},
-        widget::{Operation, tree},
+        self, layout,
+        text::{self, LineHeight, Shaping},
+        widget::{Meta, Operation, Widget, tree},
     },
     alignment::{Horizontal, Vertical},
+    font::Font,
     mouse,
     time::{Duration, Instant},
-    widget::text::Format,
+    widget::text::{Format, layout},
     window,
 };
 
 pub use iced::animation::{Animation, Easing};
 pub use iced::widget::text::{Catalog, Style, StyleFn};
 
-pub fn marquee<'a, Theme: Catalog, Renderer: text::Renderer>(
-    fragment: impl text::IntoFragment<'a>,
-) -> Marquee<'a, Theme, Renderer> {
+pub fn marquee<'a, Theme: Catalog>(fragment: impl text::IntoFragment<'a>) -> Marquee<'a, Theme> {
     Marquee::new(fragment)
 }
 
@@ -34,36 +33,42 @@ pub enum Behavior {
 }
 
 /// A single line text widget which scrolls its content when hovered
-pub struct Marquee<'a, Theme = iced::Theme, Renderer = iced::Renderer>
+pub struct Marquee<'a, Theme = iced::Theme>
 where
     Theme: Catalog,
-    Renderer: text::Renderer,
 {
     fragment: text::Fragment<'a>,
-    format: Format<Renderer::Font>,
+    format: Format,
     duration: f32,
     delay: Duration,
     easing: Easing,
     rtl: bool,
     animate: bool,
+    selectable: bool,
     behavior: Behavior,
     class: Theme::Class<'a>,
 }
 
-impl<'a, Theme, Renderer> Marquee<'a, Theme, Renderer>
+impl<'a, Theme> Marquee<'a, Theme>
 where
     Theme: Catalog,
-    Renderer: text::Renderer,
 {
     /// Create a new fragment of [`Marquee`] with the given contents.
     pub fn new(fragment: impl text::IntoFragment<'a>) -> Self {
+        let format = Format {
+            ellipsis: text::Ellipsis::None,
+            wrapping: text::Wrapping::None,
+            ..Default::default()
+        };
+
         Self {
             fragment: fragment.into_fragment(),
             duration: 3.0,
             delay: Duration::from_millis(1000),
-            format: Format::default(),
+            format,
             rtl: false,
             animate: false,
+            selectable: false,
             easing: Easing::Linear,
             class: Theme::default(),
             behavior: Behavior::default(),
@@ -107,76 +112,72 @@ where
         self
     }
 
-    /// Sets the size of the [`Text`].
+    /// Sets whether the [`Marquee`] can be selected. `false` by default.
+    pub fn selectable(mut self, selectable: bool) -> Self {
+        self.selectable = selectable;
+        self
+    }
+
+    /// Sets the size of the [`Marquee`].
     pub fn size(mut self, size: impl Into<Pixels>) -> Self {
         self.format.size = Some(size.into());
         self
     }
 
-    /// Sets the [`LineHeight`] of the [`Text`].
+    /// Sets the [`LineHeight`] of the [`Marquee`].
     pub fn line_height(mut self, line_height: impl Into<LineHeight>) -> Self {
-        self.format.line_height = line_height.into();
+        self.format.line_height = Some(line_height.into());
         self
     }
 
-    /// Sets the [`Font`] of the [`Text`].
-    ///
-    /// [`Font`]: crate::text::Renderer::Font
-    pub fn font(mut self, font: impl Into<Renderer::Font>) -> Self {
+    /// Sets the [`Font`] of the [`Marquee`].
+    pub fn font(mut self, font: impl Into<Font>) -> Self {
         self.format.font = Some(font.into());
         self
     }
 
-    /// Sets the [`Font`] of the [`Text`], if `Some`.
-    ///
-    /// [`Font`]: crate::text::Renderer::Font
-    pub fn font_maybe(mut self, font: Option<impl Into<Renderer::Font>>) -> Self {
+    /// Sets the [`Font`] of the [`Marquee`], if `Some`.
+    pub fn font_maybe(mut self, font: Option<impl Into<Font>>) -> Self {
         self.format.font = font.map(Into::into);
         self
     }
 
-    /// Sets the width of the [`Text`] boundaries.
+    /// Sets the width of the [`Marquee`] boundaries.
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.format.width = width.into();
         self
     }
 
-    /// Sets the height of the [`Text`] boundaries.
+    /// Sets the height of the [`Marquee`] boundaries.
     pub fn height(mut self, height: impl Into<Length>) -> Self {
         self.format.height = height.into();
         self
     }
 
-    /// Centers the [`Text`], both horizontally and vertically.
+    /// Centers the [`Marquee`], both horizontally and vertically.
     pub fn center(self) -> Self {
         self.align_x(Horizontal::Center).align_y(Vertical::Center)
     }
 
-    /// Sets the [`alignment::Horizontal`] of the [`Text`].
+    /// Sets the [`Horizontal`] of the [`Marquee`].
     pub fn align_x(mut self, alignment: impl Into<text::Alignment>) -> Self {
         self.format.align_x = alignment.into();
         self
     }
 
-    /// Sets the [`alignment::Vertical`] of the [`Text`].
+    /// Sets the [`Vertical`] of the [`Marquee`].
     pub fn align_y(mut self, alignment: impl Into<Vertical>) -> Self {
         self.format.align_y = alignment.into();
         self
     }
 
-    /// Sets the [`Shaping`] strategy of the [`Text`].
+    /// Sets the [`Shaping`] strategy of the [`Marquee`].
     pub fn shaping(mut self, shaping: Shaping) -> Self {
         self.format.shaping = shaping;
         self
     }
 
-    /// Sets the [`Wrapping`] strategy of the [`Text`].
-    pub fn wrapping(mut self, wrapping: Wrapping) -> Self {
-        self.format.wrapping = wrapping;
-        self
-    }
-
-    /// Sets the style of the [`Text`].
+    /// Sets the style of the [`Marquee`].
     #[must_use]
     pub fn style(mut self, style: impl Fn(&Theme) -> Style + 'a) -> Self
     where
@@ -186,7 +187,7 @@ where
         self
     }
 
-    /// Sets the [`Color`] of the [`Text`].
+    /// Sets the [`Color`] of the [`Marquee`].
     pub fn color(self, color: impl Into<Color>) -> Self
     where
         Theme::Class<'a>: From<StyleFn<'a, Theme>>,
@@ -194,14 +195,17 @@ where
         self.color_maybe(Some(color))
     }
 
-    /// Sets the [`Color`] of the [`Text`], if `Some`.
+    /// Sets the [`Color`] of the [`Marquee`], if `Some`.
     pub fn color_maybe(self, color: Option<impl Into<Color>>) -> Self
     where
         Theme::Class<'a>: From<StyleFn<'a, Theme>>,
     {
         let color = color.map(Into::into);
 
-        self.style(move |_theme| Style { color })
+        self.style(move |_theme| Style {
+            color,
+            selection: None,
+        })
     }
 
     /// Sets the behavior of the marquee to [`Behavior::Slide`].
@@ -219,7 +223,7 @@ where
         self.behavior(Behavior::Scroll)
     }
 
-    /// Sets the style class of the [`Text`].
+    /// Sets the style class of the [`Marquee`].
     #[must_use]
     pub fn class(mut self, class: impl Into<Theme::Class<'a>>) -> Self {
         self.class = class.into();
@@ -235,7 +239,7 @@ where
     diff: f32,
     duration: Duration,
     animation: Option<Animation<f32>>,
-    bounds: Rectangle,
+    size: Size,
     hovering: bool,
 }
 
@@ -249,7 +253,7 @@ where
             diff: 0.0,
             duration: Duration::ZERO,
             animation: None,
-            bounds: Rectangle::new(Point::ORIGIN, Size::ZERO),
+            size: Size::ZERO,
             hovering: false,
         }
     }
@@ -310,7 +314,9 @@ where
     }
 }
 
-impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Marquee<'_, Theme, Renderer>
+impl<'a, Theme> Meta for Marquee<'a, Theme> where Theme: Catalog {}
+
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Marquee<'_, Theme>
 where
     Theme: Catalog,
     Renderer: text::Renderer,
@@ -338,56 +344,39 @@ where
         }
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut tree::Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
+    fn layout(&mut self, tree: &mut tree::Tree, renderer: &Renderer, limits: &layout::Limits) {
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
-        let previous_bounds = state.bounds;
+        let previous_size = state.size;
 
         let limits = limits.width(self.format.width).height(self.format.height);
-        let max_width = limits.max().width;
+        let max_width = limits.max.width;
 
-        let bounds = Size::new(f32::INFINITY, limits.max().height);
+        let paragraph_size = {
+            let mut limits = limits;
+            limits.infinite.width = true;
 
-        let size = self.format.size.unwrap_or_else(|| renderer.default_size());
-        let font = self.format.font.unwrap_or_else(|| renderer.default_font());
-
-        let _ = state.paragraph.update(text::Text {
-            content: &self.fragment,
-            bounds,
-            size,
-            line_height: self.format.line_height,
-            font,
-            align_x: self.format.align_x,
-            align_y: self.format.align_y,
-            shaping: self.format.shaping,
-            wrapping: self.format.wrapping,
-            ellipsis: text::Ellipsis::None,
-            hint_factor: renderer.hint_factor(),
-        });
-
-        let paragraph_size = state.paragraph.min_bounds();
+            layout(
+                &mut state.paragraph,
+                renderer,
+                &limits,
+                &self.fragment,
+                self.format,
+            )
+        };
 
         let duration = self.duration * paragraph_size.width / max_width.max(f32::EPSILON);
         state.diff = (max_width - paragraph_size.width).min(0.0);
         state.duration = Duration::from_secs_f32(duration);
 
-        let node = layout::Node::new(limits.resolve(
-            self.format.width,
-            self.format.height,
-            paragraph_size,
-        ));
+        let size = limits.resolve(self.format.width, self.format.height, paragraph_size);
 
-        state.bounds = node.bounds();
+        state.size = size;
 
-        if state.bounds != previous_bounds {
+        if state.size != previous_size {
             state.reset();
         }
 
-        node
+        tree.size = size;
     }
 
     fn draw(
@@ -396,7 +385,7 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         style: &advanced::renderer::Style,
-        layout: layout::Layout<'_>,
+        layout: layout::Layout,
         _cursor: advanced::mouse::Cursor,
         viewport: &Rectangle,
     ) {
@@ -416,7 +405,7 @@ where
         &mut self,
         tree: &mut tree::Tree,
         event: &iced::Event,
-        layout: layout::Layout<'_>,
+        layout: layout::Layout,
         cursor: advanced::mouse::Cursor,
         _renderer: &Renderer,
         shell: &mut advanced::Shell<'_, Message>,
@@ -467,22 +456,42 @@ where
 
     fn operate(
         &mut self,
-        _tree: &mut tree::Tree,
-        layout: layout::Layout<'_>,
+        tree: &mut tree::Tree,
+        layout: layout::Layout,
+        _viewport: &Rectangle,
         _renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        operation.text(None, layout.bounds(), &self.fragment);
-    }
-}
+        use advanced::widget::text::Operand;
+        let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
 
-impl<'a, Message, Theme, Renderer> From<Marquee<'a, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Theme: 'a + Catalog,
-    Renderer: 'a + text::Renderer,
-{
-    fn from(value: Marquee<'a, Theme, Renderer>) -> Self {
-        Element::new(value)
+        operation.text(
+            None,
+            layout.bounds(),
+            &mut Operand {
+                paragraph: &mut state.paragraph,
+                layout,
+                selectable: self.selectable,
+            },
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &tree::Tree,
+        _layout: layout::Layout,
+        _cursor: advanced::mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &Renderer,
+    ) -> advanced::mouse::Interaction {
+        if self.selectable {
+            let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
+
+            if state.hovering {
+                return mouse::Interaction::Text;
+            }
+        }
+
+        mouse::Interaction::None
     }
 }
