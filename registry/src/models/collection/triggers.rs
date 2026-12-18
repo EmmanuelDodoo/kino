@@ -200,7 +200,7 @@ impl Logic {
             .replace("\\", "\\\\")
             .replace('%', "\\%")
             .replace('_', "\\_")
-            .replace("'", "\\\"")
+            .replace("'", "''")
     }
 
     fn query(&self, prefix: &str) -> Option<String> {
@@ -226,21 +226,21 @@ impl Logic {
             name.as_ref().map(|(not, pattern)| {
                 let pattern = Self::sanitize(pattern);
                 format!(
-                    "{prefix}.name {}LIKE '%{pattern}%'",
+                    "{prefix}.name {}LIKE '%{pattern}%' ESCAPE '\\'",
                     if *not { "NOT " } else { "" }
                 )
             }),
             synopsis.as_ref().map(|(not, pattern)| {
                 let pattern = Self::sanitize(pattern);
                 format!(
-                    "{prefix}.synopsis {}LIKE '%{pattern}%'",
+                    "{prefix}.synopsis {}LIKE '%{pattern}%' ESCAPE '\\'",
                     if *not { "NOT " } else { "" }
                 )
             }),
             tags.as_ref().map(|(not, pattern)| {
                 let pattern = Self::sanitize(pattern);
                 format!(
-                    "{prefix}.tags {}LIKE '%{pattern}%'",
+                    "{prefix}.tags {}LIKE '%{pattern}%' ESCAPE '\\'",
                     if *not { "NOT " } else { "" }
                 )
             }),
@@ -251,7 +251,7 @@ impl Logic {
                         SELECT 1
                         FROM directory
                         WHERE directory.id = {prefix}.directory
-                        AND directory.path {}LIKE '%{pattern}%'
+                        AND directory.path {}LIKE '%{pattern}%' ESCAPE '\\'
                     )",
                     if *not { "NOT " } else { "" }
                 )
@@ -453,7 +453,7 @@ impl std::str::FromStr for Logic {
         let mut comment = None;
 
         for param in params {
-            let mut fields = param.split("-");
+            let mut fields = param.splitn(3, "-");
             let field = fields.next();
 
             match field {

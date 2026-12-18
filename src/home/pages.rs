@@ -141,6 +141,10 @@ impl Page {
         matches!(self, Self::Wishlist(_))
     }
 
+    pub fn is_home(&self) -> bool {
+        matches!(self, Self::Home)
+    }
+
     pub fn movies_update(&mut self, message: MoviesMessage) -> Option<HomeMessage> {
         match self {
             Self::Movies(movies) => movies.update(message),

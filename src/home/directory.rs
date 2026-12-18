@@ -1,10 +1,10 @@
 use super::{HomeMessage, Layout, MovieItem, PageKind, ShowItem, ViewMessage};
 use crate::Widget;
-use crate::utils::{Scroll, scroll_to};
+use crate::utils::{Scroll, scroll_to, scrollable};
 use iced::{
     Length, Padding, Task,
     time::Instant,
-    widget::{Column, column, grid, scrollable},
+    widget::{Column, column, grid},
 };
 
 use registry::models::{Directory, DirectoryId, ItemId};
@@ -191,8 +191,8 @@ impl DirectoryPage {
         } else {
             let movies = {
                 {
-                    let content = movies
-                        .map(|thumbnail| thumbnail.compact(now, add, select, hover, shown, play));
+                    let content =
+                        movies.map(|thumbnail| thumbnail.compact(now, select, hover, shown, play));
 
                     column(content).spacing(16.0)
                 }
@@ -206,8 +206,8 @@ impl DirectoryPage {
         } else {
             let shows = {
                 {
-                    let content = shows
-                        .map(|thumbnail| thumbnail.compact(now, add, select, hover, shown, play));
+                    let content =
+                        shows.map(|thumbnail| thumbnail.compact(now, select, hover, shown, play));
 
                     column(content).spacing(16.0)
                 }

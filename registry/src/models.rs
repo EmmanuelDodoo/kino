@@ -401,7 +401,7 @@ pub fn datetime_to_sql<'a>(datetime: &DateTime<Local>) -> ToSqlOutput<'a> {
 /// Duration in `(hrs) hours (mins) minutes` format.
 pub fn duration_full(duration: u64) -> String {
     if duration < 60 {
-        return format!("{duration} seconds");
+        return format!("0:{duration:02}");
     }
 
     let hrs = duration / 3600;
@@ -486,10 +486,16 @@ pub mod media {
 
         fn source(&self) -> &str;
 
-        fn release_year(&self) -> String {
+        fn release_known(&self) -> Option<NaiveDate> {
+            let release = self.release();
+            // unwrap: 01/01/1970 is a valid date
+            (release != NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()).then_some(release)
+        }
+
+        fn release_year(&self) -> Option<String> {
             use chrono::Datelike;
 
-            self.release().year().to_string()
+            self.release_known().map(|d| d.year().to_string())
         }
 
         fn release_my(&self) -> String {
@@ -514,28 +520,38 @@ pub mod media {
         }
 
         /// Duration in the `(hrs)h (mins)m` format.
-        fn duration_short(&self) -> String {
+        fn duration_short(&self) -> Option<String> {
             let duration = self.duration();
 
+            if duration == 0 {
+                return None;
+            }
+
             if duration < 60 {
-                return format!("{duration:02}s");
+                return Some(format!("{duration:02}s"));
             }
 
             let hrs = duration / 3600;
-            let hrs = if hrs > 0 {
+            let hrs_str = if hrs > 0 {
                 format!("{hrs}h")
             } else {
                 String::default()
             };
 
             let mins = (duration % 3600) / 60;
-            let mins = if mins > 0 {
+            let mins_str = if mins > 0 {
                 format!("{mins}m")
             } else {
                 String::default()
             };
 
-            format!("{hrs} {mins}")
+            if hrs == 0 && mins == 0 {
+                return None;
+            } else if hrs == 0 {
+                return Some(mins_str);
+            } else {
+                return Some(format!("{hrs_str} {mins_str}"));
+            }
         }
 
         fn recent_short(&self) -> Option<String> {
@@ -550,5 +566,9 @@ pub mod media {
         }
 
         fn status(&self) -> Status;
+
+        fn in_progress(&self) -> bool {
+            self.progress() > 0.05 && self.progress() < 0.98
+        }
     }
 }

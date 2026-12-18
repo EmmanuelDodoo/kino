@@ -7,8 +7,8 @@ use iced::{
     task,
     time::Instant,
     widget::{
-        self, button, center, checkbox, column, container, image, mouse_area, operation, pick_list,
-        popover, row, rule, scrollable, slider, space, stack, text, text_editor, text_input,
+        self, bottom_center, button, center, column, container, image, mouse_area, operation,
+        pick_list, popover, row, rule, slider, space, stack, text, text_editor, text_input,
         transition,
     },
     window,
@@ -16,44 +16,46 @@ use iced::{
 use iced_video_player::{Button, Kind, MouseAction, MouseClick, Video, VideoPlayer};
 use std::sync::Arc;
 use std::time::Duration;
-use std::{
-    collections::{BTreeMap, HashSet},
-    path::PathBuf,
-};
-use widgets::{font_selection, marquee, throbber};
+use std::{collections::BTreeMap, path::PathBuf};
+use widgets::{bipolar_slider, font_selection, marquee, throbber};
 
 pub mod comment;
 pub mod playlist;
 use crate::app::Message;
 use crate::config::{PlayerAction, VideoFilters, VideoSettings};
-use crate::home::shared::Icon;
 use crate::theme::{self, Theme};
+use crate::utils::collection_add;
 use crate::utils::{
-    FontState, InterpolableLength, cancel_btn, draw_subtitles, duration_string, empty,
+    FontState, InterpolableLength, Optional, dialog_actions, draw_subtitles, duration_string,
+    empty,
     icons::{self, CANCEL, sized_button},
-    input_actions, modal_container, path_container, picklist_handle, save_btn, toggler, tooltip,
-    trim_path, typo,
+    modal_container, path_container, picklist_handle, scrollable, toggler, tooltip, trim_path,
+    typo,
 };
 pub use comment::*;
 use devutils::thumbnails::{Image, ThumbnailGenerator};
 pub use playlist::*;
 use registry::models::{
-    self, Audio, CollectionId, CommentId, SimpleCollection, Subtitle, SubtitleKind, VideoId,
-    VideoInfo,
+    self, Audio, Collection, CollectionId, CollectionView, CommentId, SimpleCollection, Subtitle,
+    SubtitleKind, VideoId, VideoInfo,
 };
 use typo::*;
 
 use crate::{Element, Widget};
-const LIST_PADDING: [f32; 2] = [5.0, 10.0];
+const LIST_PADDING: [f32; 2] = [6.0, 14.0];
+const VOLUME_STEPS: &[(f64, &str)] = &[(0.01, "1%"), (0.02, "2%"), (0.05, "5%"), (0.10, "10%")];
+const SPEED_STEPS: &[(f64, &str)] = &[(0.05, "0.05"), (0.10, "0.1"), (0.25, "0.25")];
+const SEEK_STEPS: &[(f64, &str)] = &[(5.0, "5 s"), (10.0, "10 s"), (15.0, "15 s"), (30.0, "30 s")];
+const LONG_SEEK_STEPS: &[(f64, &str)] = &[
+    (10.0, "10 s"),
+    (30.0, "30 s"),
+    (60.0, "60 s"),
+    (300.0, "5 min"),
+];
 
 #[derive(Debug)]
 enum Modal {
-    CollectionAdd {
-        item: VideoId,
-        collections: Vec<SimpleCollection>,
-        selected: HashSet<CollectionId>,
-        initial: HashSet<CollectionId>,
-    },
+    CollectionAdd(collection_add::State),
     Config(Box<Config>),
 }
 
@@ -106,7 +108,6 @@ struct Config {
     selected_audio: Option<Audio>,
     selected_video: Option<VideoInfo>,
     text_color: String,
-    background_color: String,
     subtitle_font: FontState,
     subtitle_offset: f32,
     fit: ContentFit,
@@ -128,12 +129,6 @@ pub enum PlaylistMessage {
     ToggleAutoNext(bool),
     Save,
     PlayItem(usize),
-}
-
-#[derive(Debug, Clone)]
-pub enum CollectionAddMessage {
-    Toggle(bool, CollectionId),
-    Save,
 }
 
 #[derive(Debug, Clone)]
@@ -229,6 +224,13 @@ pub enum ConfigMessage {
     Video(VideoConfig),
     Subtitle(SubtitleConfig),
     Audio(AudioConfig),
+    Info(InfoConfig),
+}
+
+#[derive(Debug, Clone)]
+pub enum InfoConfig {
+    Show(PathBuf),
+    Copy(String),
 }
 
 #[derive(Debug, Clone)]
@@ -238,11 +240,11 @@ pub enum AudioConfig {
 
 #[derive(Debug, Clone)]
 pub enum GeneralConfig {
-    VolumeAmt(String),
-    SpeedAmt(String),
-    SeekAmt(String),
-    SeekShiftAmt(String),
-    Span(String),
+    VolumeAmt(f64),
+    SpeedAmt(f64),
+    SeekAmt(f64),
+    SeekShiftAmt(f64),
+    Span(u64),
 }
 
 #[derive(Debug, Clone)]
@@ -263,6 +265,7 @@ pub enum SubtitleConfig {
     SubSizeDecr,
     SubColor(String),
     SubBackground(String),
+    SubBackgroundAlpha(f32),
     SubFont(iced::font::Family),
     SelectFile(PathBuf),
     Selected(Option<PathBuf>),
@@ -489,7 +492,8 @@ pub enum ManagerMessage {
     EndOfStream,
     NewFrame,
     CloseView,
-    CollectionAddMessage(CollectionAddMessage),
+    CollectionAddMessage(collection_add::Message),
+    NewCollection(String),
     Playlist(PlaylistMessage),
     ClosePanel,
     PanelClosed,
@@ -501,6 +505,12 @@ pub enum ManagerMessage {
     ModalToggled(bool),
     SpeedPopover,
     None,
+}
+
+impl From<collection_add::Message> for ManagerMessage {
+    fn from(value: collection_add::Message) -> Self {
+        ManagerMessage::CollectionAddMessage(value)
+    }
 }
 
 pub struct Manager {
@@ -887,6 +897,23 @@ impl Manager {
                     self.close_modal_forced()
                 }
             }
+            ManagerMessage::NewCollection(name) => {
+                let (new, query) = Collection::new(
+                    name,
+                    None,
+                    CollectionView::Shown,
+                    Some(icons::Icon::default().to_u32()),
+                    None,
+                );
+
+                let simple = SimpleCollection::from_collection(&new);
+
+                if let Some(Modal::CollectionAdd(state)) = self.modal.as_mut() {
+                    state.push(simple);
+                }
+
+                Task::done(Message::Query(query))
+            }
             ManagerMessage::ToggleFullscreen => self.fullscreen_toggle(),
             ManagerMessage::PreviousScreen => self.previous_screen(),
             ManagerMessage::ToggleSubtitles => self.subtitles_toggle(),
@@ -897,54 +924,13 @@ impl Manager {
             ManagerMessage::Comment => self.video_comment(),
             ManagerMessage::SetSpeed(speed) => self.set_speed(speed),
             ManagerMessage::CloseView => self.close_modal(),
-            ManagerMessage::CollectionAddMessage(csg) => {
-                let Some(Modal::CollectionAdd {
-                    item,
-                    collections,
-                    mut selected,
-                    initial,
-                }) = self.modal.take()
-                else {
+            ManagerMessage::CollectionAddMessage(msg) => {
+                let Some(Modal::CollectionAdd(state)) = self.modal.as_mut() else {
                     return Task::none();
                 };
 
-                match csg {
-                    CollectionAddMessage::Toggle(toggle, id) => {
-                        if toggle {
-                            selected.remove(&id);
-                        } else {
-                            selected.insert(id);
-                        }
-
-                        let modal = Modal::CollectionAdd {
-                            item,
-                            collections,
-                            selected,
-                            initial,
-                        };
-
-                        self.modal.open(modal);
-                        Task::none()
-                    }
-                    CollectionAddMessage::Save => {
-                        let mut new = selected
-                            .iter()
-                            .filter_map(|collection| {
-                                (!initial.contains(collection)).then_some((*collection, true))
-                            })
-                            .collect::<Vec<_>>();
-
-                        let remove = initial.iter().filter_map(|init| {
-                            let selected = selected.contains(init);
-                            if !selected {
-                                Some((*init, false))
-                            } else {
-                                None
-                            }
-                        });
-
-                        new.extend(remove);
-
+                match state.update(msg) {
+                    Some(msg) => {
                         if let State::Ready {
                             player,
                             awake,
@@ -957,13 +943,14 @@ impl Manager {
                                     keep_awake().ctx_log("New KeepAwake after collection save");
                             }
 
-                            player.video.set_paused(false);
+                            player.video.set_paused(true);
                         }
 
-                        Task::done(Message::ToggleMembership {
-                            item: item.into(),
-                            collections: new,
-                        })
+                        Task::batch([Task::done(msg), self.close_modal()])
+                    }
+                    None => {
+                        //
+                        Task::none()
                     }
                 }
             }
@@ -1038,81 +1025,26 @@ impl Manager {
                     }
                     ConfigMessage::General(gsg) => match gsg {
                         GeneralConfig::VolumeAmt(amt) => {
-                            let amt = amt.trim();
-                            if amt.is_empty() {
-                                self.settings.volume_change_amt = 0.0;
-                                return Task::none();
-                            }
-
-                            let Ok(amt) = amt.parse::<f64>().map(|value| value.max(0.0)) else {
-                                let msg = Message::error(format!("Invalid input: {amt}"), true);
-                                return Task::done(msg);
-                            };
-
                             self.settings.volume_change_amt = amt.min(1.0);
 
                             Task::none()
                         }
                         GeneralConfig::SpeedAmt(amt) => {
-                            let amt = amt.trim();
-                            if amt.is_empty() {
-                                self.settings.speed_change_amt = 0.0;
-                                return Task::none();
-                            }
-
-                            let Ok(amt) = amt.parse::<f64>().map(|value| value.max(0.0)) else {
-                                let msg = Message::error(format!("Invalid input: {amt}"), true);
-                                return Task::done(msg);
-                            };
-
                             self.settings.speed_change_amt = amt;
 
                             Task::none()
                         }
                         GeneralConfig::SeekAmt(amt) => {
-                            let amt = amt.trim();
-                            if amt.is_empty() {
-                                self.settings.seek_change_amt = 0.0;
-                                return Task::none();
-                            }
-
-                            let Ok(amt) = amt.parse::<f64>().map(|value| value.max(0.0)) else {
-                                let msg = Message::error(format!("Invalid input: {amt}"), true);
-                                return Task::done(msg);
-                            };
-
                             self.settings.seek_change_amt = amt;
 
                             Task::none()
                         }
                         GeneralConfig::SeekShiftAmt(amt) => {
-                            let amt = amt.trim();
-                            if amt.is_empty() {
-                                self.settings.seek_shift_change_amt = 0.0;
-                                return Task::none();
-                            }
-
-                            let Ok(amt) = amt.parse::<f64>().map(|value| value.max(0.0)) else {
-                                let msg = Message::error(format!("Invalid input: {amt}"), true);
-                                return Task::done(msg);
-                            };
-
                             self.settings.seek_shift_change_amt = amt;
 
                             Task::none()
                         }
                         GeneralConfig::Span(span) => {
-                            let span = span.trim();
-                            if span.is_empty() {
-                                self.settings.comment_span = 0;
-                                return Task::none();
-                            }
-
-                            let Ok(span) = span.parse::<u64>() else {
-                                let msg = Message::error(format!("Invalid input: {span}"), true);
-                                return Task::done(msg);
-                            };
-
                             self.settings.comment_span = span;
 
                             Task::none()
@@ -1240,10 +1172,19 @@ impl Manager {
                         }
                         SubtitleConfig::SubBackground(color) => {
                             if let Ok(color) = color.parse::<Color>() {
-                                self.settings.subtitles.background_color = color;
+                                self.settings.subtitles.background_color = iced::Color {
+                                    a: self.settings.subtitles.background_color.a,
+                                    ..color
+                                };
                             }
 
-                            config.background_color = color;
+                            Task::none()
+                        }
+                        SubtitleConfig::SubBackgroundAlpha(alpha) => {
+                            self.settings.subtitles.background_color = iced::Color {
+                                a: alpha,
+                                ..self.settings.subtitles.background_color
+                            };
 
                             Task::none()
                         }
@@ -1282,6 +1223,21 @@ impl Manager {
                         AudioConfig::CurrentAudio(audio) => {
                             config.selected_audio = Some(audio);
                             Task::none()
+                        }
+                    },
+                    ConfigMessage::Info(isg) => match isg {
+                        InfoConfig::Show(path) => {
+                            match open::that(path.parent().unwrap_or(path.as_path())) {
+                                Ok(_) => Task::none(),
+                                Err(error) => Task::done(Message::error(error, true)),
+                            }
+                        }
+                        InfoConfig::Copy(path) => {
+                            use iced::clipboard;
+                            clipboard::write(clipboard::Content::Text(path)).map(|res| match res {
+                                Ok(_) => Message::success("Path copied!"),
+                                Err(error) => Message::error(format!("{error:?}"), true),
+                            })
                         }
                     },
                 }
@@ -1544,21 +1500,22 @@ impl Manager {
                 let title = sized_medium(&player.item.name, H4)
                     .align_x(iced::alignment::Horizontal::Center);
 
-                container(title)
-                    .style(theme::container::text)
-                    .center_x(Length::FillPortion(12))
-                    .center_y(36)
-                    .boxed()
+                title.boxed()
             }
             State::Loading | State::Idle => empty(),
         };
+
+        let title = container(title)
+            .style(theme::container::text)
+            .center_x(Length::FillPortion(12))
+            .center_y(36);
 
         let icon_size = if self.is_fullscreen { H4 } else { H5 };
 
         let options = column!(
             row!(
                 sized_button(icons::ELLIPSIS_VER, icon_size)
-                    .on_press(ManagerMessage::OpenConfig)
+                    .on_press_maybe(self.is_ready(ManagerMessage::OpenConfig))
                     .style(theme::button::text_slate)
             )
             .spacing(6.0)
@@ -1582,7 +1539,24 @@ impl Manager {
             .width(Length::Fill)
             .align_y(Vertical::Center);
 
-        let content: Element<'_, ManagerMessage> = if self.show_controls || self.is_eos() {
+        let content = container(content)
+            .padding(Padding::ZERO.vertical(8))
+            .style(|_| {
+                use iced::gradient::Linear;
+
+                let gradient = Linear::new(0.0)
+                    .add_stop(0.0, Color::TRANSPARENT)
+                    .add_stop(0.2, Color::BLACK.scale_alpha(0.25))
+                    .add_stop(0.6, Color::BLACK.scale_alpha(0.45))
+                    .add_stop(1.0, Color::BLACK.scale_alpha(0.65));
+
+                container::Style {
+                    background: Some(gradient.into()),
+                    ..Default::default()
+                }
+            });
+
+        let content = if self.show_controls || self.is_eos() {
             content.boxed()
         } else {
             space::horizontal().height(35).boxed()
@@ -1603,17 +1577,18 @@ impl Manager {
                 thumbnails,
                 ..
             }) => {
+                let text_width = 72;
                 let duration = video.duration();
                 let spent = duration_string(*position as u64);
                 let spent = container(medium(spent))
                     .style(theme::container::text)
-                    .width(60.0);
+                    .width(text_width);
 
                 let remaining = duration.as_secs().saturating_sub(*position as u64);
                 let remaining = duration_string(remaining);
                 let remaining = container(medium(remaining))
                     .style(theme::container::text)
-                    .width(60.0);
+                    .width(text_width);
 
                 let slider = widgets::slider::VideoSlider::new(
                     0.0..=duration.as_secs_f64(),
@@ -1627,7 +1602,7 @@ impl Manager {
                 .on_release(ManagerMessage::SeekRelease);
 
                 row!(spent, slider, remaining)
-                    .spacing(20.0)
+                    .spacing(16.0)
                     .align_y(Vertical::Center)
                     .width(Length::Fill)
                     .boxed()
@@ -1640,8 +1615,8 @@ impl Manager {
         matches!(&self.state, State::Ready { .. }).then_some(message)
     }
 
-    fn media_controls(&self) -> impl Widget<ManagerMessage> {
-        let icon_size = if self.is_fullscreen { H4 } else { H5 };
+    fn media_controls(&self, size: Size) -> impl Widget<ManagerMessage> {
+        let icon_size = if self.is_fullscreen { H3 } else { H4 };
 
         let volume = {
             let volume = slider(
@@ -1653,6 +1628,7 @@ impl Manager {
                 },
                 ManagerMessage::ChangeVolume,
             )
+            .style(theme::slider::primary_2)
             .step(0.05)
             .shift_step(0.1)
             .width(125.0);
@@ -1760,7 +1736,7 @@ impl Manager {
                 H2
             };
 
-            let play: Element<'_, ManagerMessage> = match &self.state {
+            let play = match &self.state {
                 State::Idle => sized_button(icons::PLAY, size)
                     .style(theme::button::text_slate)
                     .boxed(),
@@ -1785,7 +1761,7 @@ impl Manager {
                 }
             };
 
-            let previous: Element<'_, ManagerMessage> = match self.playlist.previous_peek() {
+            let previous = match self.playlist.previous_peek() {
                 Some(previous) => tooltip(
                     sized_button(icons::PREVIOUS_VIDEO, size)
                         .style(theme::button::text_slate)
@@ -1798,7 +1774,7 @@ impl Manager {
                     .boxed(),
             };
 
-            let next: Element<'_, ManagerMessage> = match self.playlist.next_peek() {
+            let next = match self.playlist.next_peek() {
                 Some(next) => tooltip(
                     sized_button(icons::NEXT_VIDEO, size)
                         .style(theme::button::text_slate)
@@ -1895,23 +1871,40 @@ impl Manager {
         .width(Length::Fill)
         .align_y(Vertical::Center);
 
-        let content = column!(self.timeline(), content, space::vertical().height(8.0))
+        let content = column!(self.timeline(), content)
             .align_x(Horizontal::Center)
             .spacing(8)
             .width(Length::Fill);
 
-        let content: Element<'_, ManagerMessage> =
-            if self.show_controls || self.is_eos() || self.speed_popover {
-                content.boxed()
-            } else {
-                space::horizontal().height(75).boxed()
-            };
+        let content = container(content)
+            .padding(Padding::ZERO.vertical(32))
+            .style(|_| {
+                use iced::gradient::Linear;
+
+                let gradient = Linear::new(0.0)
+                    .add_stop(0.0, Color::BLACK.scale_alpha(0.85))
+                    .add_stop(0.4, Color::BLACK.scale_alpha(0.65))
+                    .add_stop(0.6, Color::BLACK.scale_alpha(0.45))
+                    .add_stop(0.8, Color::BLACK.scale_alpha(0.25))
+                    .add_stop(1.0, Color::TRANSPARENT);
+
+                container::Style {
+                    background: Some(gradient.into()),
+                    ..Default::default()
+                }
+            });
+
+        let content = if self.show_controls || self.is_eos() || self.speed_popover {
+            content.boxed()
+        } else {
+            space::horizontal().height(75).boxed()
+        };
 
         let content = mouse_area(content)
             .on_exit(ManagerMessage::CursorExit)
             .on_enter(ManagerMessage::CursorEnter);
 
-        let content = column!(self.subtitle_draw(), content).align_x(Horizontal::Center);
+        let content = column!(self.subtitle_draw(size), content).align_x(Horizontal::Center);
 
         content
     }
@@ -1948,7 +1941,9 @@ impl Manager {
         }
     }
 
-    fn subtitle_draw(&self) -> Element<'_, ManagerMessage> {
+    fn subtitle_draw(&self, size: Size) -> Element<'_, ManagerMessage> {
+        const REFERENCE_HEIGHT: f32 = 720.0;
+
         let Some(Player {
             item,
             subtitles: Some(subtitles),
@@ -1962,7 +1957,9 @@ impl Manager {
             return empty();
         }
 
-        let subtitles = draw_subtitles(subtitles, &self.settings.subtitles);
+        let scale = (size.height / REFERENCE_HEIGHT).clamp(0.6, 3.0);
+
+        let subtitles = draw_subtitles(subtitles, &self.settings.subtitles, scale);
 
         let content = row!(space::horizontal(), subtitles, space::horizontal())
             .width(Length::Fill)
@@ -2039,21 +2036,22 @@ impl Manager {
     }
 
     pub fn view<'a>(&'a self, theme: &'a Theme, now: Instant) -> Element<'a, ManagerMessage> {
-        let content = stack!(
-            self.video_elem(),
+        let overlay = widget::responsive(move |size| {
             column!(
                 self.top(),
                 space::vertical(),
                 self.indicator(now),
                 space::vertical(),
-                self.media_controls()
+                self.media_controls(size)
             )
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding(Padding::new(3.0).left(8).right(16))
-        )
-        .height(Length::Fill)
-        .width(Length::Fill);
+            .padding(0)
+            // .padding(Padding::new(3.0).bottom(0).left(8).right(16))
+        });
+        let content = stack!(self.video_elem(), overlay)
+            .height(Length::Fill)
+            .width(Length::Fill);
 
         let content = container(content)
             .width(Length::FillPortion(9))
@@ -2063,7 +2061,7 @@ impl Manager {
                 ..Default::default()
             });
 
-        let content: Element<'_, ManagerMessage> = {
+        let content = {
             fn trans<'a>(
                 init: bool,
                 view: impl Fn(Length) -> Element<'a, ManagerMessage> + 'a,
@@ -2158,18 +2156,15 @@ impl Manager {
                 };
 
                 match view {
-                    Modal::CollectionAdd {
-                        collections,
-                        selected,
-                        ..
-                    } => {
-                        let overlay = draw_collection_add(
-                            selected,
-                            collections.is_empty(),
-                            collections.iter(),
+                    Modal::CollectionAdd(state) => {
+                        let overlay = state.view(
+                            theme,
+                            ManagerMessage::NewCollection,
+                            ManagerMessage::CollectionAddMessage(collection_add::Message::Save),
+                            ManagerMessage::CloseView,
                         );
 
-                        modal(overlay)
+                        modal(overlay.boxed())
                     }
                     Modal::Config(config) => {
                         let Some(player) = self.player() else {
@@ -2180,6 +2175,10 @@ impl Manager {
                         let subs = item.subtitles.as_slice();
                         let audio = item.audios.as_slice();
                         let videos = item.videos.as_slice();
+                        let frame = {
+                            let idx = player.thumbnails.len() / 2;
+                            player.thumbnails.get(idx)
+                        };
 
                         let overlay = draw_config(
                             &self.settings,
@@ -2188,10 +2187,11 @@ impl Manager {
                             audio,
                             videos,
                             item,
+                            frame,
                             player.file_size,
                         );
 
-                        modal(overlay)
+                        modal(overlay.boxed())
                     }
                 }
             }
@@ -2633,29 +2633,16 @@ impl Manager {
         Task::batch([load, stats])
     }
 
-    pub fn fetched_collections(&mut self, collections: Vec<SimpleCollection>) -> Task<Message> {
-        let Some(Modal::CollectionAdd {
-            collections: view, ..
-        }) = self.modal.as_mut()
-        else {
+    pub fn fetched_collections(
+        &mut self,
+        fetched: Vec<SimpleCollection>,
+        memberships: Vec<CollectionId>,
+    ) -> Task<Message> {
+        let Some(Modal::CollectionAdd(state)) = self.modal.as_mut() else {
             return Task::none();
         };
 
-        *view = collections;
-
-        Task::none()
-    }
-
-    pub fn fetched_membership_ids(&mut self, collections: Vec<CollectionId>) -> Task<Message> {
-        let Some(Modal::CollectionAdd {
-            selected, initial, ..
-        }) = self.modal.as_mut()
-        else {
-            return Task::none();
-        };
-
-        selected.extend(collections.clone());
-        initial.extend(collections);
+        state.fetched(fetched, memberships);
 
         Task::none()
     }
@@ -2682,7 +2669,6 @@ impl Manager {
             selected_video,
             tab: _tab,
             text_color: _text_color,
-            background_color: _background,
             subtitle_font: _subtitle,
             subtitle_offset,
             fit,
@@ -2892,12 +2878,7 @@ impl Manager {
         awake.take();
 
         let id = player.item.id;
-        let modal = Modal::CollectionAdd {
-            item: id,
-            collections: vec![],
-            selected: HashSet::default(),
-            initial: HashSet::default(),
-        };
+        let modal = Modal::CollectionAdd(collection_add::State::new(id));
 
         let close_panel = self.open_modal(modal);
 
@@ -2908,64 +2889,57 @@ impl Manager {
     }
 
     fn video_config(&mut self) -> Task<Message> {
-        let (selected_text, selected_audio, selected_video, subtitle_uri, fit) =
-            if let State::Ready {
-                player,
-                awake,
-                comments: _comments,
-                thumbnails_handle: _handle,
-            } = &mut self.state
-            {
-                awake.take();
-                player.video.set_paused(true);
-                let current = player.item.subtitle_id.and_then(|id| {
-                    player
-                        .item
-                        .subtitles
-                        .iter()
-                        .find(|sub| sub.id == id)
-                        .cloned()
-                });
+        let State::Ready {
+            player,
+            awake,
+            comments: _comments,
+            thumbnails_handle: _handle,
+        } = &mut self.state
+        else {
+            return Task::none();
+        };
 
-                let audio = player.item.audio_id.and_then(|id| {
-                    player
-                        .item
-                        .audios
-                        .iter()
-                        .find(|audio| audio.id == id)
-                        .cloned()
-                });
+        awake.take();
+        player.video.set_paused(true);
+        let subtitle = player.item.subtitle_id.and_then(|id| {
+            player
+                .item
+                .subtitles
+                .iter()
+                .find(|sub| sub.id == id)
+                .cloned()
+        });
 
-                let video = player.item.video_id.and_then(|id| {
-                    player
-                        .item
-                        .videos
-                        .iter()
-                        .find(|video| video.id == id)
-                        .cloned()
-                });
+        let audio = player.item.audio_id.and_then(|id| {
+            player
+                .item
+                .audios
+                .iter()
+                .find(|audio| audio.id == id)
+                .cloned()
+        });
 
-                (current, audio, video, None, Some(player.fit))
-            } else {
-                (None, None, None, None, None)
-            };
+        let video = player.item.video_id.and_then(|id| {
+            player
+                .item
+                .videos
+                .iter()
+                .find(|video| video.id == id)
+                .cloned()
+        });
 
-        let subtitle_offset = selected_text
-            .as_ref()
-            .map(|sub| sub.offset)
-            .unwrap_or_default();
+        let subtitle_offset = subtitle.as_ref().map(|sub| sub.offset).unwrap_or_default();
 
         let modal = Modal::Config(Box::new(Config {
             tab: ConfigTab::General,
-            subtitle_uri,
-            selected_text,
-            selected_audio,
-            selected_video,
+            subtitle_uri: None,
+            selected_text: subtitle,
+            selected_audio: audio,
+            selected_video: video,
             text_color: self.settings.subtitles.color.to_string(),
-            background_color: self.settings.subtitles.background_color.to_string(),
             subtitle_font: FontState::new(self.fonts.clone(), &self.settings.subtitles.font),
             subtitle_offset,
-            fit: fit.unwrap_or(ContentFit::Contain),
+            fit: player.fit,
         }));
 
         self.open_modal(modal)
@@ -3509,7 +3483,7 @@ fn draw_comments<'a>(
         column!(content, rule::horizontal(rule_height))
     };
 
-    let new: Element<'_, CommentMessage> = match new {
+    let new = match new {
         Some((editor, comment)) => {
             use iced_highlighter;
 
@@ -3534,10 +3508,8 @@ fn draw_comments<'a>(
                     },
                     Theme::highlight,
                 );
-            let cancel = cancel_btn().on_press(CommentMessage::NewCancel);
-            let save = save_btn().on_press(CommentMessage::NewSubmit);
 
-            let btns = row!(save, cancel).spacing(40).align_y(Vertical::Center);
+            let btns = dialog_actions(CommentMessage::NewSubmit, CommentMessage::NewCancel);
 
             let content = column!(editor, btns)
                 .align_x(Horizontal::Center)
@@ -3553,7 +3525,7 @@ fn draw_comments<'a>(
             .boxed(),
     };
 
-    let new: Element<'_, CommentMessage> = column!(rule::horizontal(rule_height), new)
+    let new = column!(rule::horizontal(rule_height), new)
         .spacing(6.0)
         .align_x(Horizontal::Center)
         .padding(padding)
@@ -3593,7 +3565,7 @@ fn draw_comments<'a>(
 
     let content = scrollable(comments).height(Length::Fill).spacing(10);
 
-    let content: Element<'_, CommentMessage> = column!(nulls, content).spacing(10).boxed();
+    let content = column!(nulls, content).spacing(10).boxed();
 
     let content = column!(
         title,
@@ -3607,177 +3579,111 @@ fn draw_comments<'a>(
     panel_container(content, width)
 }
 
-fn draw_collection_add<'a>(
-    selected: &'a HashSet<CollectionId>,
-    is_empty: bool,
-    collections: impl Iterator<Item = &'a SimpleCollection>,
-) -> Element<'a, ManagerMessage> {
-    let title = h6("Collections");
-
-    fn btn(collection: &SimpleCollection, selected: bool) -> Element<'_, ManagerMessage> {
-        let size = P;
-        let unicode = Icon::new(collection.icon).unicode();
-        let icon = icons::icon(unicode).size(size);
-        let text = container(regular(&collection.name))
-            .width(Length::Fit.max(275.0))
-            .height(Length::Fit.max(48.0));
-        let check = checkbox(selected).on_toggle(|value| {
-            ManagerMessage::CollectionAddMessage(CollectionAddMessage::Toggle(
-                !value,
-                collection.id,
-            ))
-        });
-
-        button(
-            row!(icon, text, space::horizontal(), check)
-                .align_y(Vertical::Center)
-                .width(Length::Fill)
-                .spacing(8.0),
-        )
-        .padding([8, 12])
-        .on_press(ManagerMessage::CollectionAddMessage(
-            CollectionAddMessage::Toggle(selected, collection.id),
-        ))
-        .style(move |theme, status| {
-            if selected {
-                theme::button::subtle(theme, status)
-            } else {
-                theme::button::text(theme, status)
-            }
-        })
-        .boxed()
-    }
-
-    let collections =
-        column(collections.map(|collection| btn(collection, selected.contains(&collection.id))))
-            .spacing(8.0);
-
-    let collections = scrollable(collections).spacing(16.0);
-
-    let collections = container(collections)
-        .padding(if is_empty { [0, 0] } else { [6, 8] })
-        .style(|theme: &Theme| {
-            let color = theme.schema().secondary.strong.color;
-            let default = theme::container::transparent(theme);
-            let border = default.border.color(color).width(1.5);
-
-            container::Style { border, ..default }
-        });
-
-    let actions = {
-        let save = save_btn().on_press(ManagerMessage::CollectionAddMessage(
-            CollectionAddMessage::Save,
-        ));
-
-        let cancel = cancel_btn().on_press(ManagerMessage::CloseView);
-
-        row!(save, cancel).spacing(100)
-    };
-
-    let content = column!(title, collections, actions)
-        .spacing(24)
-        .align_x(Horizontal::Center);
-
-    modal_container(content).width(Length::Fit.max(400)).boxed()
-}
-
-fn draw_general<'a>(
-    settings: &'a VideoSettings,
-    size: f32,
-    padding: Padding,
-    spacing: f32,
-) -> Element<'a, GeneralConfig> {
-    let input_width = 48;
+fn draw_general<'a>(settings: &'a VideoSettings, spacing: f32) -> impl Widget<GeneralConfig> + 'a {
     let volume_amt = {
-        let label = label_maker("Volume amount: ");
+        let label = label_maker("Volume", "\u{2191}/\u{2193} changes the volume by");
 
-        let amt = format!("{:.02}", settings.volume_change_amt);
-        let input = text_input("", amt)
-            .width(input_width)
-            .size(size)
-            .font(regular_font())
-            .align_x(Horizontal::Right)
-            .padding(padding)
-            .on_input(GeneralConfig::VolumeAmt);
+        let content = VOLUME_STEPS.into_iter().map(|(step, label)| {
+            (
+                *label,
+                GeneralConfig::VolumeAmt(*step),
+                *step == settings.volume_change_amt,
+            )
+        });
 
-        row!(label, space::horizontal(), input)
+        let content = segmented(content);
+
+        row!(label, space::horizontal(), content)
             .align_y(Vertical::Center)
             .spacing(spacing)
     };
 
     let speed_amt = {
-        let label = label_maker("Speed amount: ");
+        let label = label_maker("Speed", "Speed keys change playback by");
 
-        let amt = format!("{:.02}", settings.speed_change_amt);
-        let input = text_input("", amt)
-            .width(input_width)
-            .size(size)
-            .font(regular_font())
-            .align_x(Horizontal::Right)
-            .padding(padding)
-            .on_input(GeneralConfig::SpeedAmt);
+        let content = SPEED_STEPS.into_iter().map(|(step, label)| {
+            (
+                *label,
+                GeneralConfig::SpeedAmt(*step),
+                *step == settings.speed_change_amt,
+            )
+        });
 
-        row!(label, space::horizontal(), input)
+        let content = segmented(content);
+
+        row!(label, space::horizontal(), content)
             .align_y(Vertical::Center)
             .spacing(spacing)
     };
 
     let seek_amt = {
-        let label = label_maker("Seek amount: ");
+        let label = label_maker("Seek", "\u{2190}/\u{2192} jumps by");
 
-        let amt = format!("{:.02}", settings.seek_change_amt);
-        let input = text_input("", amt)
-            .width(input_width)
-            .size(size)
-            .font(regular_font())
-            .align_x(Horizontal::Right)
-            .padding(padding)
-            .on_input(GeneralConfig::SeekAmt);
+        let content = SEEK_STEPS.into_iter().map(|(step, label)| {
+            (
+                *label,
+                GeneralConfig::SeekAmt(*step),
+                *step == settings.seek_change_amt,
+            )
+        });
 
-        let input = row!(input).align_y(Vertical::Center).spacing(4);
+        let content = segmented(content);
 
-        row!(label, space::horizontal(), input)
+        row!(label, space::horizontal(), content)
             .align_y(Vertical::Center)
             .spacing(spacing)
     };
 
     let seek_amt_shift = {
-        let label = label_maker("Seek Shift amount: ");
+        let label = label_maker("Long seek", "Shift + \u{2190}/\u{2192} jumps by");
 
-        let amt = format!("{:.02}", settings.seek_shift_change_amt);
-        let input = text_input("", amt)
-            .width(input_width)
-            .size(size)
-            .font(regular_font())
-            .align_x(Horizontal::Right)
-            .padding(padding)
-            .on_input(GeneralConfig::SeekShiftAmt);
+        let content = LONG_SEEK_STEPS.into_iter().map(|(step, label)| {
+            (
+                *label,
+                GeneralConfig::SeekShiftAmt(*step),
+                *step == settings.seek_shift_change_amt,
+            )
+        });
 
-        let input = row!(input).align_y(Vertical::Center).spacing(4);
+        let content = segmented(content);
 
-        row!(label, space::horizontal(), input)
+        row!(label, space::horizontal(), content)
             .align_y(Vertical::Center)
             .spacing(spacing)
     };
 
     let cspan = {
-        let label = label_maker("Comment span(seconds) ");
+        let label = label_maker(
+            "Comment span",
+            "The comments panel shows comments within this distance of the playhead",
+        );
+        let value = settings.comment_span;
 
-        let amt = settings.comment_span.to_string();
-        let input = text_input("", amt)
-            .font(regular_font())
-            .width(input_width)
-            .size(size)
-            .align_x(Horizontal::Right)
-            .padding(padding)
-            .on_input(GeneralConfig::Span);
+        let diff = 30;
+        let sub = (value > diff).then_some(GeneralConfig::Span(value - diff));
+        let add = GeneralConfig::Span(value + diff);
+        let input = input_actions(format! {"± {}s", value}, sub, add);
 
         row!(label, space::horizontal(), input).align_y(Vertical::Center)
     };
 
-    column!(volume_amt, speed_amt, seek_amt, seek_amt_shift, cspan)
-        .spacing(16)
-        .boxed()
+    let steps = {
+        let label = sized_medium("KEYBOARD STEPS", H8).style(theme::text::bw);
+
+        column!(
+            label,
+            column!(volume_amt, speed_amt, seek_amt, seek_amt_shift).spacing(16)
+        )
+        .spacing(8)
+    };
+
+    let comment = {
+        let label = sized_medium("COMMENTS", H8).style(theme::text::bw);
+
+        column!(label, cspan,).spacing(8)
+    };
+
+    column!(steps, comment).spacing(24)
 }
 
 fn draw_video<'a>(
@@ -3786,104 +3692,55 @@ fn draw_video<'a>(
     videos: &'a [VideoInfo],
     size: f32,
     spacing: f32,
-) -> Element<'a, VideoConfig> {
-    let width = 200;
-    let slider_width = 200;
+) -> impl Widget<VideoConfig> + 'a {
+    let gamma = filter_slider(
+        "Gamma",
+        0.0..=2.0,
+        settings.filters.gamma,
+        VideoConfig::Gamma,
+        size,
+    );
 
-    let gamma = {
-        let label = label_maker("Gamma: ").width(width);
+    let brightness = filter_slider(
+        "Brightness",
+        -1.0..=1.0,
+        settings.filters.brightness,
+        VideoConfig::Brightness,
+        size,
+    );
 
-        let slider = slider(1.0..=3.0, settings.filters.gamma, VideoConfig::Gamma)
-            .step(0.05)
-            .shift_step(0.1)
-            .width(slider_width);
+    let contrast = filter_slider(
+        "Contrast",
+        0.0..=2.0,
+        settings.filters.contrast,
+        VideoConfig::Contrast,
+        size,
+    );
 
-        let gamma = sized_regular(format!("{:.01}", settings.filters.gamma), size);
-        let slider = row!(gamma, slider).spacing(4.0).align_y(Vertical::Center);
+    let hue = filter_slider(
+        "Hue",
+        -1.0..=1.0,
+        settings.filters.hue,
+        VideoConfig::Hue,
+        size,
+    );
 
-        row!(label, space::horizontal(), slider).align_y(Vertical::Center)
-    };
+    let saturation = filter_slider(
+        "Saturation",
+        0.0..=2.0,
+        settings.filters.saturation,
+        VideoConfig::Saturation,
+        size,
+    );
 
-    let brightness = {
-        let label = label_maker("Brightness: ").width(width);
+    let video = videos.first().map(|first| {
+        let label = label_maker("Track", None);
 
-        let slider = slider(
-            -1.0..=1.0,
-            settings.filters.brightness,
-            VideoConfig::Brightness,
-        )
-        .step(0.05)
-        .shift_step(0.1)
-        .width(slider_width);
-
-        let brightness = sized_regular(format!("{:.01}", settings.filters.brightness), size);
-        let slider = row!(brightness, slider)
-            .spacing(4.0)
-            .align_y(Vertical::Center);
-
-        row!(label, space::horizontal(), slider).align_y(Vertical::Center)
-    };
-
-    let contrast = {
-        let label = label_maker("Contrast: ").width(width);
-
-        let slider = slider(0.0..=2.0, settings.filters.contrast, VideoConfig::Contrast)
-            .step(0.05)
-            .shift_step(0.1)
-            .width(slider_width);
-
-        let contrast = sized_regular(format!("{:.01}", settings.filters.contrast), size);
-        let slider = row!(contrast, slider)
-            .spacing(4.0)
-            .align_y(Vertical::Center);
-
-        row!(label, space::horizontal(), slider).align_y(Vertical::Center)
-    };
-
-    let hue = {
-        let label = label_maker("Hue: ").width(width);
-
-        let slider = slider(-1.0..=1.0, settings.filters.hue, VideoConfig::Hue)
-            .step(0.05)
-            .shift_step(0.1)
-            .width(slider_width);
-
-        let hue = sized_regular(format!("{:.01}", settings.filters.hue), size);
-        let slider = row!(hue, slider).spacing(4.0).align_y(Vertical::Center);
-
-        row!(label, space::horizontal(), slider).align_y(Vertical::Center)
-    };
-
-    let saturation = {
-        let label = label_maker("Saturation: ").width(width);
-
-        let slider = slider(
-            0.0..=2.0,
-            settings.filters.saturation,
-            VideoConfig::Saturation,
-        )
-        .step(0.05)
-        .shift_step(0.1)
-        .width(slider_width);
-
-        let saturation = sized_regular(format!("{:.01}", settings.filters.saturation), size);
-        let slider = row!(saturation, slider)
-            .spacing(4.0)
-            .align_y(Vertical::Center);
-
-        row!(label, space::horizontal(), slider).align_y(Vertical::Center)
-    };
-
-    let video = {
-        let label = label_maker("Video: ");
-
-        let handle = picklist_handle(size);
-
-        let pick: Element<'_, VideoConfig> = if videos.is_empty() {
-            label_maker("None").size(size).boxed()
+        let content = if videos.len() == 1 {
+            sized_medium(video_info_to_string(first), size).boxed()
         } else {
             pick_list(config.selected_video.clone(), videos, video_info_to_string)
-                .handle(handle)
+                .handle(picklist_handle(size))
                 .on_select(VideoConfig::CurrentVideo)
                 .font(regular_font())
                 .padding(LIST_PADDING)
@@ -3891,42 +3748,52 @@ fn draw_video<'a>(
                 .boxed()
         };
 
-        row!(label, space::horizontal(), pick)
+        row!(label, space::horizontal(), content)
             .align_y(Vertical::Center)
             .spacing(spacing)
-    };
+    });
 
     let fit = {
-        let label = label_maker("Video Content Fit: ");
+        let label = label_maker("Scaling", None);
 
-        let handle = picklist_handle(size);
+        let content = [
+            ContentFit::Contain,
+            ContentFit::Fill,
+            ContentFit::Cover,
+            // ContentFit::ScaleDown,
+            ContentFit::None,
+        ]
+        .into_iter()
+        .map(|fit| {
+            let label = match fit {
+                ContentFit::Fill => "Fill",
+                ContentFit::Cover => "Stretch",
+                ContentFit::Contain => "Fit",
+                ContentFit::ScaleDown => "todo",
+                ContentFit::None => "Original",
+            };
 
-        let pick = pick_list(
-            Some(config.fit),
-            [
-                ContentFit::Contain,
-                ContentFit::Cover,
-                ContentFit::Fill,
-                ContentFit::ScaleDown,
-                ContentFit::None,
-            ],
-            ToString::to_string,
-        )
-        .handle(handle)
-        .ellipsis(text::Ellipsis::End)
-        .on_select(VideoConfig::Fit)
-        .font(regular_font())
-        .padding(LIST_PADDING)
-        .text_size(size);
+            (label, VideoConfig::Fit(fit), config.fit == fit)
+        });
 
-        row!(label, space::horizontal(), pick)
+        let content = segmented(content);
+
+        row!(label, space::horizontal(), content)
             .align_y(Vertical::Center)
             .spacing(spacing)
     };
 
-    column!(video, fit, gamma, brightness, contrast, hue, saturation)
-        .spacing(16)
-        .boxed()
+    let pic = {
+        let label = sized_medium("PICTURE", H8).style(theme::text::bw);
+
+        column!(
+            label,
+            column!(brightness, contrast, gamma, saturation, hue).spacing(16)
+        )
+        .spacing(6)
+    };
+
+    column!(video, fit, pic).spacing(28)
 }
 
 fn draw_subs<'a>(
@@ -3934,30 +3801,20 @@ fn draw_subs<'a>(
     config: &'a Config,
     subtitles: &'a [Subtitle],
     path: &'a PathBuf,
+    frame: Option<&image::Handle>,
     size: f32,
-    padding: Padding,
     spacing: f32,
-) -> Element<'a, SubtitleConfig> {
-    let input_width = 48.0;
-    let color_width = 150.0;
-    let file = {
-        let add = button(
-            row!(
-                icons::icon(icons::FILE_UP).size(size),
-                sized_medium("Load Subtitles", size)
-            )
-            .spacing(8.0)
-            .align_y(Vertical::Center),
-        )
-        .padding([3, 6])
-        .style(theme::button::subtle)
-        .on_press(SubtitleConfig::SelectFile(path.clone()));
+) -> impl Widget<SubtitleConfig> + 'a {
+    let padding = [4, 8];
+    let color_width = 94;
 
+    let file = {
         let path = config.subtitle_uri.as_ref().map(|path| trim_path(path, 3));
-        let path: Element<'_, SubtitleConfig> = match path {
-            Some(path) => button(
+
+        column!(path.map(|path| {
+            button(
                 row!(
-                    path_container(path, size, false),
+                    path_container(path, size, true).width(iced::Length::Fit.max(350)),
                     icons::icon(icons::CANCEL).size(size)
                 )
                 .spacing(8)
@@ -3966,99 +3823,132 @@ fn draw_subs<'a>(
             .padding([2, 5])
             .style(theme::button::text)
             .on_press(SubtitleConfig::ClearSelected)
-            .boxed(),
-            None => empty(),
-        };
-
-        row!(add, space::horizontal(), path)
-            .align_y(Vertical::Center)
-            .spacing(12)
+        }))
+        .width(Length::Fill)
+        .align_x(Horizontal::Right)
     };
 
     let selection = {
-        let label = label_maker("Available Subtitles: ");
+        let label = label_maker("Track", None);
+        let add = button(sized_medium("Load file", size))
+            .padding([3, 6])
+            .style(theme::button::subtle_2)
+            .on_press(SubtitleConfig::SelectFile(path.clone()));
 
-        let handle = picklist_handle(size);
-
-        let pick: Element<'_, SubtitleConfig> = if subtitles.is_empty() {
-            label_maker("None").size(size).boxed()
-        } else {
+        let pick = (!subtitles.is_empty()).then(|| {
             pick_list(config.selected_text.clone(), subtitles, subtitle_to_string)
-                .handle(handle)
+                .handle(picklist_handle(size))
                 .ellipsis(text::Ellipsis::End)
+                .width(Length::Shrink.min(300))
                 .on_select(SubtitleConfig::CurrentText)
                 .font(regular_font())
                 .padding(LIST_PADDING)
                 .text_size(size)
-                .boxed()
-        };
+        });
 
-        row!(label, space::horizontal(), pick)
+        let sub = row!(pick, add).align_y(Vertical::Center).spacing(4);
+
+        row!(label, space::horizontal(), sub)
             .align_y(Vertical::Center)
             .spacing(spacing)
     };
 
-    let offset: Element<'_, SubtitleConfig> =
-        if config.selected_text.is_some() || config.subtitle_uri.is_some() {
-            let label = label_maker("Subtitle Offset(seconds): ");
-            let offset = format!("{:.02}", config.subtitle_offset);
+    let offset = (config.selected_text.is_some() || config.subtitle_uri.is_some()).then(|| {
+        let label = label_maker("Delay", "For subtitles that are out of sync");
+        let value = config.subtitle_offset;
 
-            let actions = input_actions(SubtitleConfig::OffsetIncr, SubtitleConfig::OffsetDecr);
+        let input = input_actions(
+            format!("{value}s"),
+            SubtitleConfig::OffsetDecr,
+            SubtitleConfig::OffsetIncr,
+        );
 
-            let input = text_input("", offset)
-                .width(input_width)
-                .size(size)
-                .font(regular_font())
-                .align_x(Horizontal::Right)
-                .padding(padding)
-                .on_input(SubtitleConfig::Offset);
-
-            let input = row!(input, actions).spacing(4.0).align_y(Vertical::Center);
-
-            row!(label, space::horizontal(), input)
-                .align_y(Vertical::Center)
-                .spacing(spacing)
-                .boxed()
-        } else {
-            empty()
-        };
+        row!(label, space::horizontal(), input)
+            .align_y(Vertical::Center)
+            .spacing(spacing)
+    });
 
     let style = {
-        let label = label_maker("Subtitle Style").size(P);
-        let dummy = draw_subtitles("An example subtitle", &settings.subtitles);
+        use iced::color;
+        let label = sized_medium("STYLE", H8).style(theme::text::bw);
 
-        let sub_size = {
-            let label = label_maker("Size: ");
+        let dummy = {
+            let text = bottom_center(draw_subtitles(
+                "An example subtitle",
+                &settings.subtitles,
+                1.0,
+            ))
+            .padding(Padding::ZERO.bottom(8));
 
-            let amt = format!("{}", settings.subtitles.size);
+            let frame = match frame {
+                Some(frame) => image(frame.clone())
+                    .content_fit(ContentFit::Cover)
+                    .width(Length::Fill)
+                    .border_radius(7)
+                    .boxed(),
+                None => container(space())
+                    .width(Length::Fill)
+                    .height(84)
+                    .style(|theme: &Theme| {
+                        let default = theme::container::dark(theme);
 
-            let actions = input_actions(SubtitleConfig::SubSizeIncr, SubtitleConfig::SubSizeDecr);
+                        container::Style {
+                            background: container::background(color!(0x696969)).background,
+                            ..default
+                        }
+                    })
+                    .boxed(),
+            };
 
-            let input = text_input("", amt)
-                .width(input_width)
-                .size(size)
-                .font(regular_font())
-                .align_x(Horizontal::Right)
-                .padding(padding)
-                .on_input(SubtitleConfig::SubSize);
+            stack!(frame, text)
+        };
 
-            let input = row!(input, actions).spacing(4.0).align_y(Vertical::Center);
+        let font = {
+            let label = label_maker("Font", None);
 
-            row!(label, space::horizontal(), input)
+            let selection = font_selection(
+                &config.subtitle_font.state,
+                "Select font",
+                config.subtitle_font.selected,
+                SubtitleConfig::SubFont,
+            )
+            .width(Length::Fill.max(250))
+            .size(size)
+            .padding(padding);
+
+            let size = input_actions(
+                settings.subtitles.size,
+                SubtitleConfig::SubSizeDecr,
+                SubtitleConfig::SubSizeIncr,
+            );
+
+            let inputs = row!(space::horizontal(), selection, size)
+                .spacing(8)
+                .align_y(Vertical::Center);
+
+            row!(label, inputs)
                 .align_y(Vertical::Center)
                 .spacing(spacing)
         };
 
         let color = {
-            let label = label_maker("Text Color (rgba): ");
+            let label = label_maker("Text", None);
 
-            let input = text_input("", &config.text_color)
+            let samples = sample_colors(
+                [color!(0xf2f2f2), color!(0xffe14d), color!(0xff8243)],
+                SubtitleConfig::SubColor,
+                Some(settings.subtitles.color),
+            );
+
+            let input = text_input("hex value", &config.text_color)
                 .width(color_width)
                 .size(size)
-                .font(regular_font())
+                .font(mono_font())
                 .align_x(Horizontal::Right)
                 .padding(padding)
                 .on_input(SubtitleConfig::SubColor);
+
+            let input = row!(samples, input).align_y(Vertical::Center).spacing(10);
 
             row!(label, space::horizontal(), input)
                 .align_y(Vertical::Center)
@@ -4066,52 +3956,44 @@ fn draw_subs<'a>(
         };
 
         let background = {
-            let label = label_maker("Background Color (rgba): ");
+            let label = label_maker("Background", None);
+            let samples = sample_colors(
+                [color!(0xf2f2f2), color!(0x000)],
+                SubtitleConfig::SubBackground,
+                Some(settings.subtitles.background_color),
+            );
 
-            let input = text_input("", &config.background_color)
-                .width(color_width)
-                .size(size)
-                .font(regular_font())
-                .align_x(Horizontal::Right)
-                .padding(padding)
-                .on_input(SubtitleConfig::SubBackground);
-
-            row!(label, space::horizontal(), input)
+            row!(label, space::horizontal(), samples)
                 .align_y(Vertical::Center)
                 .spacing(spacing)
         };
 
-        let font = {
-            let label = label_maker("Font: ");
+        let background_op = {
+            let opacity = settings.subtitles.background_color.a;
+            let label = label_maker("Background Opacity", None);
 
-            let selection = font_selection(
-                &config.subtitle_font.state,
-                "",
-                config.subtitle_font.selected,
-                SubtitleConfig::SubFont,
-            )
-            .width(200)
-            .size(size)
-            .padding(padding);
+            let slider = slider(0.0..=1.0, opacity, SubtitleConfig::SubBackgroundAlpha)
+                .step(0.01)
+                .shift_step(0.05)
+                .width(200);
 
-            row!(label, space::horizontal(), selection)
-                .align_y(Vertical::Center)
-                .spacing(spacing)
+            let value = sized_medium(format!("{:.0}%", opacity * 100.0), H7).width(24);
+
+            let slider = row!(slider, value).spacing(12).align_y(Vertical::Center);
+
+            row!(label, space::horizontal(), slider).align_y(Vertical::Center)
         };
 
-        let content = column!(font, sub_size, color, background).spacing(8.0);
+        let content = column!(dummy, font, color, background, background_op).spacing(16.0);
 
-        let content = column!(content, dummy)
-            .spacing(16)
-            .align_x(Horizontal::Center);
-
-        column!(label, content).spacing(12)
+        column!(label, content).spacing(4)
     };
 
-    column!(file, selection, offset, style)
+    let top = column!(selection, file, offset)
         .width(Length::Fill)
-        .spacing(12)
-        .boxed()
+        .spacing(4);
+
+    column!(top, style).width(Length::Fill).spacing(20)
 }
 
 fn draw_audio<'a>(
@@ -4119,17 +4001,15 @@ fn draw_audio<'a>(
     audio: &'a [Audio],
     size: f32,
     spacing: f32,
-) -> Element<'a, AudioConfig> {
+) -> impl Widget<AudioConfig> + 'a {
     let selection = {
-        let label = label_maker("Audio: ");
+        let label = label_maker("Audio", None);
 
-        let handle = picklist_handle(size);
-
-        let pick: Element<'_, AudioConfig> = if audio.is_empty() {
-            label_maker("None").size(size).boxed()
+        let pick = if audio.is_empty() {
+            label_maker("None", None).boxed()
         } else {
             pick_list(config.selected_audio.clone(), audio, audio_to_string)
-                .handle(handle)
+                .handle(picklist_handle(size))
                 .on_select(AudioConfig::CurrentAudio)
                 .font(regular_font())
                 .padding(LIST_PADDING)
@@ -4142,45 +4022,65 @@ fn draw_audio<'a>(
             .spacing(spacing)
     };
 
-    column!(selection).width(Length::Fill).spacing(12).boxed()
+    column!(selection).width(Length::Fill).spacing(12)
 }
 
 fn draw_info<'a>(
     config: &'a Config,
     item: &'a models::Video,
     file_size: u64,
-    size: f32,
-) -> Element<'a, ConfigMessage> {
-    let info = |value: String| sized_regular(value, size / typo::RATIO);
+) -> impl Widget<InfoConfig> + 'a {
+    fn label<'a, Message: 'a>(value: impl text::IntoFragment<'a>) -> impl Widget<Message> + 'a {
+        sized_medium(value, H7).style(theme::text::bw).width(125)
+    }
+    let size = H7;
 
-    let general = {
-        let title = sized_medium("General", size);
+    let file = {
+        let title = sized_medium("File", size);
 
         let kind = match item.id {
-            VideoId::Movie(_) => "movie",
-            VideoId::Episode(_) => "episode",
+            VideoId::Movie(_) => "Movie",
+            VideoId::Episode(_) => "Episode",
         };
 
-        let kind = info(format!("Media type: {kind}"));
+        let kind = row!(
+            label(kind),
+            marquee(&item.name).size(size).font(medium_font())
+        );
 
         let file_size = {
-            let size = file_size as f64 / 1024.0f64.powi(3);
-            info(format!("Size: {size:.2} GB"))
+            let size_gb = file_size as f64 / 1024.0f64.powi(3);
+
+            row!(
+                label("Size"),
+                sized_medium(format!("{size_gb:.2} GB"), size)
+            )
         };
 
         let path = {
-            let path = trim_path(&item.path, 5);
-            let name = info("Path: ".to_string());
-            let path = marquee(path).size(size / typo::RATIO);
+            let path = trim_path(&item.path, 3);
+            let path = marquee(path)
+                .size(size)
+                .font(medium_font())
+                .ellipsis(text::Ellipsis::Start);
 
-            row!(name, path).spacing(2).align_y(Vertical::Center)
+            row!(label("Folder"), path)
         };
 
-        let info = column!(kind, path, file_size)
-            .spacing(4)
-            .padding(Padding::new(0.0).left(12));
+        let actions = {
+            let show = button(sized_medium("Show in folder", size))
+                .style(theme::button::subtle_2)
+                .on_press(InfoConfig::Show(item.path.clone()));
+            let copy = button(sized_medium("Copy path", size))
+                .style(theme::button::subtle_2)
+                .on_press_with(|| InfoConfig::Copy(item.path.display().to_string()));
 
-        column!(title, info).spacing(8)
+            row!(show, copy).spacing(6).align_y(Vertical::Center)
+        };
+
+        let info = column!(kind, path, file_size, actions).spacing(4);
+
+        column!(title, info).spacing(12)
     };
 
     let video = config.selected_video.as_ref().map(|video| {
@@ -4189,101 +4089,102 @@ fn draw_info<'a>(
         let codec = video
             .codec
             .as_deref()
-            .map(|codec| info(format!("Codec: {codec}")));
+            .map(|codec| row!(label("Codec"), sized_medium(codec, size)));
 
-        let bitrate = if video.bitrate > 0 {
-            Some(info(format!(
-                "Bitrate: {:.2} Mbps",
-                video.bitrate as f32 / 1_000_000.0
-            )))
-        } else {
-            None
-        };
+        let bitrate = (video.bitrate > 0).then(|| {
+            row!(
+                label("Bitrate"),
+                sized_medium(
+                    format!("{:.2} Mbps", video.bitrate as f32 / 1_000_000.0),
+                    size
+                )
+            )
+        });
 
-        let framerate = info(format!("Framerate: {:.1}", video.framerate));
-        let dimensions = info(format!("Resolution: {}", video.resolution()));
+        let resolution = row!(
+            label("Resolution"),
+            sized_medium(
+                format!("{} • {:.0} fps", video.resolution(), video.framerate),
+                size
+            )
+        );
 
-        let info = column!(codec, bitrate, framerate, dimensions)
-            .spacing(4)
-            .padding(Padding::new(0.0).left(12));
+        let info = column!(resolution, codec, bitrate).spacing(4);
 
-        column!(title, info).spacing(8)
+        column!(title, info).spacing(12)
     });
 
     let audio = config.selected_audio.as_ref().map(|audio| {
         let title = sized_medium("Audio", size);
 
-        let codec = audio
-            .codec
-            .as_deref()
-            .map(|codec| info(format!("Codec: {codec}")));
-
         let lang = audio
             .lang
             .as_deref()
-            .map(|lang| info(format!("Language: {lang}")));
+            .map(|lang| row!(label("Language"), sized_medium(lang, size)));
 
-        let channels = if audio.channels > 0 {
-            Some(info(format!("Channels: {}", audio.channels)))
-        } else {
-            None
-        };
+        let codec = audio
+            .codec
+            .as_deref()
+            .map(|codec| row!(label("Codec"), sized_medium(codec, size)));
 
-        let sample = if audio.sample_rate > 0 {
-            Some(info(format!("Sample Rate: {} Hz", audio.sample_rate)))
-        } else {
-            None
-        };
+        let bitrate = (audio.bitrate > 0).then(|| {
+            row!(
+                label("Bitrate"),
+                sized_medium(format!("{:.2} kbps", audio.bitrate as f32 / 1000.0), size)
+            )
+        });
 
-        let bitrate = if audio.bitrate > 0 {
-            Some(info(format!(
-                "Bitrate: {:.2} kbps",
-                audio.bitrate as f32 / 1000.0
-            )))
-        } else {
-            None
-        };
+        let info = column!(lang, codec, bitrate).spacing(4);
 
-        let info = column!(lang, codec, channels, sample, bitrate)
-            .spacing(4)
-            .padding(Padding::new(0.0).left(12));
-
-        column!(title, info).spacing(8)
+        column!(title, info).spacing(12)
     });
 
     let subtitle = config.selected_text.as_ref().map(|sub| {
         let title = sized_medium("Subtitle", size);
 
-        let name = info(format!("Title: {}", sub.title));
-        let lang = info(format!("Language: {}", sub.lang));
+        let info = match &sub.kind {
+            SubtitleKind::Embedded => {
+                let title = row!(
+                    label("Title"),
+                    marquee(&sub.title).size(size).font(medium_font())
+                );
+                let lang = row!(label("Language"), sized_medium(&sub.lang, size));
 
-        let (kind, path) = match &sub.kind {
-            SubtitleKind::Embedded => ("Embedded", None),
-            SubtitleKind::Loaded { path, .. } => ("Loaded", Some(path)),
-        };
+                column!(title, lang)
+            }
+            SubtitleKind::Loaded { path, .. } => {
+                let title = row!(label("Source"), sized_medium("External", size));
+                let lang = row!(
+                    label("Path"),
+                    marquee(trim_path(path, 3))
+                        .size(size)
+                        .font(medium_font())
+                        .ellipsis(text::Ellipsis::Start)
+                );
+                let actions = {
+                    let show = button(sized_medium("Show in folder", size))
+                        .style(theme::button::subtle_2)
+                        .on_press(InfoConfig::Show(path.clone()));
+                    let copy = button(sized_medium("Copy path", size))
+                        .style(theme::button::subtle_2)
+                        .on_press_with(|| InfoConfig::Copy(path.display().to_string()));
 
-        let kind = info(format!("Kind: {kind}"));
+                    row!(show, copy).spacing(6).align_y(Vertical::Center)
+                };
 
-        let path = path.map(|path| {
-            let name = info("Path: ".to_string());
-            let path = trim_path(path, 3);
-            let path = marquee(path).size(size / typo::RATIO);
+                column!(title, lang, actions)
+            }
+        }
+        .spacing(4);
 
-            row!(name, path).spacing(2).align_y(Vertical::Center)
-        });
-
-        let info = column!(name, lang, kind, path)
-            .spacing(4)
-            .padding(Padding::new(0.0).left(12));
-
-        column!(title, info).spacing(8)
+        column!(title, info).spacing(12)
     });
 
-    let content = column!(general, video, audio, subtitle).spacing(20);
+    let content = column!(file, video, audio, subtitle).spacing(20);
 
     let content = scrollable(content).spacing(5.0).width(Length::Fill);
 
-    content.boxed()
+    content
 }
 
 fn draw_config<'a>(
@@ -4293,15 +4194,15 @@ fn draw_config<'a>(
     audio: &'a [Audio],
     videos: &'a [VideoInfo],
     item: &'a models::Video,
+    frame: Option<&image::Handle>,
     file_size: u64,
-) -> Element<'a, ManagerMessage> {
+) -> impl Widget<ManagerMessage> + 'a {
     // todo: Hardware volume
     let size = H7;
-    let padding = Padding::new(2.0).horizontal(5.0);
     let spacing = 8.0;
 
     let curr_tab = config.tab;
-    let header = h6("Video Config").center().width(Length::Fill);
+    let header = h6("Player Settings").center().width(Length::Fill);
 
     let tabs = ConfigTab::VARIANTS.iter().map(|tab| {
         let current = *tab == curr_tab;
@@ -4324,21 +4225,23 @@ fn draw_config<'a>(
     });
 
     let content = match curr_tab {
-        ConfigTab::General => draw_general(settings, size, padding, spacing)
+        ConfigTab::General => draw_general(settings, spacing)
             .map(ConfigMessage::General)
             .boxed(),
         ConfigTab::Video => draw_video(settings, config, videos, size, spacing)
             .map(ConfigMessage::Video)
             .boxed(),
         ConfigTab::Subtitles => draw_subs(
-            settings, config, subtitles, &item.path, size, padding, spacing,
+            settings, config, subtitles, &item.path, frame, size, spacing,
         )
         .map(ConfigMessage::Subtitle)
         .boxed(),
         ConfigTab::Audio => draw_audio(config, audio, size, spacing)
             .map(ConfigMessage::Audio)
             .boxed(),
-        ConfigTab::Info => draw_info(config, item, file_size, size).boxed(),
+        ConfigTab::Info => draw_info(config, item, file_size)
+            .map(ConfigMessage::Info)
+            .boxed(),
     };
 
     let content = content.map(ManagerMessage::Config);
@@ -4356,15 +4259,24 @@ fn draw_config<'a>(
         .width(Length::Fill)
         .spacing(20);
 
+    let width = 700.0;
     modal_container(content)
         .padding([16, 16])
-        .width(600)
-        .height(400)
-        .boxed()
+        .width(width)
+        .height(width * 2.0 / 3.0)
 }
 
-fn label_maker<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a, Theme> {
-    sized_medium(label, H7)
+fn label_maker<'a, Message: 'a>(
+    label: &'a str,
+    description: impl Optional<&'a str>,
+) -> impl Widget<Message> {
+    let description = description
+        .option()
+        .map(|description| sized_medium(description, H8).style(theme::text::bw));
+
+    column!(sized_medium(label, H7), description)
+        .spacing(2)
+        .width(Length::Fit.max(350))
 }
 
 fn panel_container<'a, Message: 'a>(
@@ -4389,16 +4301,10 @@ fn keep_awake() -> Result<keepawake::KeepAwake, keepawake::Error> {
 fn subtitle_to_string(sub: &Subtitle) -> String {
     match &sub.kind {
         SubtitleKind::Embedded => {
-            format!("{}, {}", sub.title, sub.lang)
+            format!("{} • {}", sub.lang, sub.title)
         }
         SubtitleKind::Loaded { path, .. } => {
-            let file = path
-                .file_name()
-                .expect("Cannot have a non-file subtitles file");
-
-            let name = file.to_string_lossy();
-
-            name.into()
+            format!("External • {}", trim_path(path, 1))
         }
     }
 }
@@ -4406,8 +4312,8 @@ fn subtitle_to_string(sub: &Subtitle) -> String {
 fn audio_to_string(audio: &Audio) -> String {
     format!(
         "{} - {}",
-        audio.lang.as_deref().unwrap_or("Unk. language"),
-        audio.codec.as_deref().unwrap_or("Unk. codec"),
+        audio.lang.as_deref().unwrap_or("Unknown language"),
+        audio.codec.as_deref().unwrap_or("Unknown codec"),
     )
 }
 
@@ -4415,11 +4321,85 @@ fn video_info_to_string(video: &VideoInfo) -> String {
     if video.bitrate > 0 {
         let bitrate = video.bitrate as f32 / 1_000_000.0;
         format!(
-            "{}, {bitrate:.1} Mbps, {:.1}fps",
+            "{} • {:.0} fps • {bitrate:.1} Mbps",
             video.resolution(),
-            video.framerate
+            video.framerate,
         )
     } else {
-        format!("{}, {:.1}fps", video.resolution(), video.framerate)
+        format!("{} • {:.0} fps", video.resolution(), video.framerate)
     }
+}
+
+fn sample_colors<'a, Message: 'a + Clone>(
+    samples: impl IntoIterator<Item = iced::Color>,
+    on_press: impl Fn(String) -> Message + 'a,
+    current: Option<Color>,
+) -> impl Widget<Message> + 'a {
+    crate::utils::sample_colors(samples, on_press, current, 22)
+}
+
+fn segmented<'a, Message: 'a + Clone>(
+    options: impl IntoIterator<Item = (&'a str, Message, bool)>,
+) -> impl Widget<Message> + 'a {
+    let options = options
+        .into_iter()
+        .map(|(label, on_select, selected)| {
+            let content = button(sized_medium(label, H8))
+                .padding([6, 10])
+                .on_press(on_select)
+                .style(move |theme: &Theme, status| {
+                    let radius = theme.schema().radii.fields * 0.4;
+                    let base = if selected {
+                        theme::button::text_primary_2(theme, status)
+                    } else {
+                        theme::button::subtle_inv(theme, status)
+                    };
+
+                    button::Style {
+                        border: base.border.rounded(radius),
+                        ..base
+                    }
+                })
+                .boxed();
+
+            let vert = rule::vertical(1.15).boxed();
+
+            [vert, content]
+        })
+        .flatten()
+        .skip(1);
+
+    let content = row(options).align_y(Vertical::Center);
+
+    crate::utils::segment_container(content)
+}
+
+fn input_actions<'a, Message: 'a + Clone>(
+    value: impl iced::widget::text::IntoFragment<'a>,
+    sub: impl Optional<Message>,
+    add: impl Optional<Message>,
+) -> impl Widget<Message> + 'a {
+    crate::utils::input_actions(value, sub, add, H7)
+}
+
+fn filter_slider<'a, Message: 'a + Clone>(
+    label: &'a str,
+    range: std::ops::RangeInclusive<f64>,
+    value: f64,
+    on_change: impl Fn(f64) -> Message + 'a,
+    size: f32,
+) -> impl Widget<Message> + 'a {
+    let label = label_maker(label, None);
+
+    let slider = bipolar_slider(range, value, on_change)
+        .step(0.05)
+        .shift_step(0.1)
+        .width(200)
+        .style(theme::slider::primary_2);
+
+    let value = sized_medium(format!("{:.01}", value), size).width(24);
+
+    let slider = row!(slider, value).spacing(12).align_y(Vertical::Center);
+
+    row!(label, space::horizontal(), slider).align_y(Vertical::Center)
 }

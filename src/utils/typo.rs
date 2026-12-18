@@ -70,6 +70,15 @@ pub fn mono_bold_font() -> Font {
     }
 }
 
+pub fn mono_medium_font() -> Font {
+    Font {
+        family: Family::Name(MONO_NAME),
+        weight: Weight::Medium,
+        style: Style::Normal,
+        stretch: Stretch::Normal,
+    }
+}
+
 pub fn regular_font() -> Font {
     Font {
         family: Family::Name(REGULAR_NAME),
@@ -92,6 +101,15 @@ pub fn bold_italic_font() -> Font {
     Font {
         family: Family::Name(REGULAR_NAME),
         weight: Weight::Semibold,
+        style: Style::Italic,
+        stretch: Stretch::Normal,
+    }
+}
+
+pub fn medium_italic_font() -> Font {
+    Font {
+        family: Family::Name(REGULAR_NAME),
+        weight: Weight::Medium,
         style: Style::Italic,
         stretch: Stretch::Normal,
     }

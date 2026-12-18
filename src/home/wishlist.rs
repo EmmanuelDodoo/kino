@@ -1,7 +1,7 @@
 use super::{HomeMessage, shared::*};
 use crate::theme::{self, Theme};
 use crate::utils::typo;
-use crate::utils::{Scroll, icons, scroll_to, typo::*};
+use crate::utils::{Scroll, icons, scroll_to, scrollable, typo::*};
 use crate::{Element, Widget};
 use iced::{
     Color, Length, Task,
@@ -9,7 +9,7 @@ use iced::{
     animation::Animation,
     task,
     time::Instant,
-    widget::{self, button, column, container, grid, row, scrollable, space, stack, text},
+    widget::{self, button, column, container, grid, row, space, stack, text},
 };
 
 use registry::models::{self, Wish, WishId, WishKind};
@@ -241,57 +241,77 @@ impl WishThumbnail {
         let padding = [3, 6];
         let sample = self.sample_text;
 
-        let color = move |theme: &Theme| {
-            if sample.is_some() {
-                text::Style {
-                    color: sample,
-                    selection: None,
+        let (tag, bottom) =
+            match &self.item.kind {
+                WishKind::Movie { duration, .. } => {
+                    let duration = if *duration > 0 {
+                        models::duration_full(*duration)
+                    } else {
+                        String::default()
+                    };
+                    let duration = mono(duration).font(mono_medium_font()).size(H8).style(
+                        move |theme: &Theme| {
+                            if sample.is_some() {
+                                text::Style {
+                                    color: sample,
+                                    selection: None,
+                                }
+                            } else {
+                                text::Style {
+                                    color: Some(theme.schema().primary.strong.text),
+                                    selection: None,
+                                }
+                            }
+                        },
+                    );
+                    ("movie", duration)
                 }
-            } else {
-                text::Style {
-                    color: Some(theme.schema().primary.strong.text),
-                    selection: None,
+                WishKind::Show { seasons, .. } => {
+                    ("show", sized_medium(format!("{seasons} seasons"), H8))
                 }
-            }
-        };
 
-        let (tag, bottom) = match &self.item.kind {
-            WishKind::Movie { duration, .. } => {
-                let duration = if *duration > 0 {
-                    models::duration_full(*duration)
-                } else {
-                    String::default()
-                };
-                ("movie", duration)
-            }
-            WishKind::Show { seasons, .. } => ("show", format!("{seasons} seasons")),
-            WishKind::Season { episodes, .. } => ("season", format!("{episodes} episodes")),
-            WishKind::Episode { duration, .. } => {
-                let duration = if *duration > 0 {
-                    models::duration_full(*duration)
-                } else {
-                    String::default()
-                };
-                ("episode", duration)
-            }
-        };
+                WishKind::Season { episodes, .. } => {
+                    ("season", sized_medium(format!("{episodes} episodes"), H8))
+                }
+                WishKind::Episode { duration, .. } => {
+                    let duration = if *duration > 0 {
+                        models::duration_full(*duration)
+                    } else {
+                        String::default()
+                    };
 
-        let tag = container(sized_bold(tag, H8))
-            .padding([2, 4])
-            .style(move |theme: &Theme| {
-                let color = sample.unwrap_or_else(|| theme.schema().primary.strong.color);
-                let default = theme::container::rounded_box(theme);
-                let border = default.border.color(color).width(1.50);
+                    let duration = mono(duration).font(mono_medium_font()).size(H8).style(
+                        move |theme: &Theme| {
+                            if sample.is_some() {
+                                text::Style {
+                                    color: sample,
+                                    selection: None,
+                                }
+                            } else {
+                                text::Style {
+                                    color: Some(theme.schema().primary.strong.text),
+                                    selection: None,
+                                }
+                            }
+                        },
+                    );
+                    ("episode", duration)
+                }
+            };
+
+        let tag = container(sized_bold(tag, H8).style(theme::text::slate))
+            .padding([2, 8])
+            .style(|theme| {
+                let base = theme::container::text_slate(theme);
 
                 container::Style {
-                    text_color: Some(color),
-                    border,
-                    background: None,
-                    ..Default::default()
+                    background: base.background.map(|b| b.scale_alpha(0.6)),
+                    border: base.border.rounded(4.0),
+                    ..base
                 }
             });
 
-        let bottom = sized_medium(bottom, H8).style(color);
+        let bottom = bottom.style(theme::text::slate);
 
         let top = row!(tag, space::horizontal())
             .align_y(Vertical::Center)
@@ -320,29 +340,23 @@ impl WishThumbnail {
     }
 
     fn card_details(&self) -> Element<'_, WishlistMessage> {
-        let ratings = ratings(self.item.rating, true);
+        let ratings = ratings_short(self.item.rating);
 
         let right = match &self.item.kind {
             WishKind::Movie { .. } | WishKind::Show { .. } => {
                 let release = self.item.release_year();
-                let icon = icons::icon(icons::CALENDAR).size(H7);
-
-                row!(icon, sized_medium(release, H8))
-                    .align_y(Vertical::Center)
-                    .spacing(3)
+                sized_medium(release, H8)
             }
 
             WishKind::Season { number, .. } => {
                 let season = format!("Season {number}");
-                let icon = icons::icon(icons::NUMBER).size(H7);
 
-                row!(icon, sized_medium(season, H8)).align_y(Vertical::Center)
+                sized_medium(season, H8)
             }
             WishKind::Episode { season, number, .. } => {
                 let episode = format!("S{season:02}E{number:02}");
-                let icon = icons::icon(icons::NUMBER).size(H7);
 
-                row!(icon, sized_medium(episode, H8)).align_y(Vertical::Center)
+                sized_medium(episode, H8)
             }
         };
 

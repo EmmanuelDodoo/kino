@@ -1,16 +1,21 @@
 #![allow(dead_code, unused_imports)]
 use iced::{
-    Length, Subscription, Task,
+    Background, Color, Length, Subscription, Task,
     alignment::{Horizontal, Vertical},
     font,
+    gradient::*,
     time::Instant,
-    widget::{self, button, center, column, container, pick_list, row},
+    widget::{self, button, center, column, container, pick_list, row, space, stack},
 };
 
-use crate::theme::Theme;
-use crate::utils;
+use crate::theme;
+use crate::utils::{icons::*, typo::*};
 use crate::{Element, Widget};
+use theme::Theme;
+use widgets::bipolar_slider;
+use widgets::chip;
 use widgets::font_selection;
+use widgets::marquee;
 use widgets::pagination;
 
 #[derive(Debug, Clone)]
@@ -20,6 +25,7 @@ pub enum Message {
     Page(pagination::Page),
     Temp(bool),
     Theme(Theme),
+    Current(usize),
     None,
 }
 
@@ -43,7 +49,7 @@ impl Playground {
             state: font_selection::State::new(vec![]),
             current: 15,
             temp: false,
-            theme: None,
+            theme: Some(Theme::Ember),
         };
 
         (new, task)
@@ -80,46 +86,61 @@ impl Playground {
             Message::Temp(temp) => {
                 self.temp = temp;
             }
+            Message::Current(val) => {
+                self.current = val;
+            }
         }
 
         Task::none()
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let themes = pick_list(self.theme.as_ref(), Theme::DEFAULTS, Theme::to_string)
-            .placeholder("Select theme")
-            .on_select(Message::Theme)
-            .padding([5, 10])
-            .font(self.selected.unwrap_or_default());
+        // let themes = pick_list(self.theme.as_ref(), Theme::DEFAULTS, Theme::to_string)
+        //     .placeholder("Select theme")
+        //     .on_select(Message::Theme)
+        //     .padding([5, 10])
+        //     .font(self.selected.unwrap_or_default());
+        //
+        // let families =
+        //     font_selection(&self.state, "Select font", self.selected, Message::Family).width(500);
+        //
+        // let pages = {
+        //     let pages = pagination(1, self.current, 1250)
+        //         .on_select(Message::Page)
+        //         .font(self.selected.unwrap_or_default().into());
+        //
+        //     container(pages).width(Length::Fit.max(750))
+        // };
+        //
+        // let toggles = {
+        //     let a = utils::toggler(self.temp).on_toggle(Message::Temp);
+        //     let b = widget::checkbox(self.temp).on_toggle(Message::Temp);
+        //
+        //     row!(a, b).spacing(16)
+        // };
+        //
+        // let throbbers = {
+        //     let a = widgets::throbber::linear();
+        //     let b = widgets::throbber::circular();
+        //
+        //     row!(a, b).spacing(16)
+        // };
+        //
+        // let content = column!(families, themes, pages, toggles, throbbers)
+        //     .spacing(40)
+        //     .align_x(Horizontal::Center);
+        // let slider = bipolar_slider(0..=30, self.current, Message::Current)
+        //     .width(300)
+        //     .style(theme::slider::primary_2);
 
-        let families =
-            font_selection(&self.state, "Select font", self.selected, Message::Family).width(500);
+        let btn = button(icon(CANCEL)).on_press(Message::None);
 
-        let pages = {
-            let pages = pagination(1, self.current, 1250)
-                .on_select(Message::Page)
-                .font(self.selected.unwrap_or_default().into());
+        let val = medium(self.current);
 
-            container(pages).width(Length::Fit.max(750))
-        };
+        let content = chip(val, btn).spacing(4).padding(10);
 
-        let toggles = {
-            let a = utils::toggler(self.temp).on_toggle(Message::Temp);
-            let b = widget::checkbox(self.temp).on_toggle(Message::Temp);
+        // let content = column!(slider, val).align_x(Horizontal::Center).spacing(16);
 
-            row!(a, b).spacing(16)
-        };
-
-        let throbbers = {
-            let a = widgets::throbber::linear();
-            let b = widgets::throbber::circular();
-
-            row!(a, b).spacing(16)
-        };
-
-        let content = column!(families, themes, pages, toggles, throbbers)
-            .spacing(40)
-            .align_x(Horizontal::Center);
         let content = center(content);
 
         content.boxed()

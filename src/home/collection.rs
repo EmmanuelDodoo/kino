@@ -2,20 +2,17 @@ use super::episode::EpisodeItem;
 use super::movie::MovieItem;
 use super::season::SeasonItem;
 use super::series::ShowItem;
-use super::{CollectionThumbnail, HomeMessage, Layout, PageKind, ViewMessage, view_unicode};
+use super::{CollectionThumbnail, HomeMessage, Layout, PageKind, ViewMessage};
 use crate::Widget;
 use crate::theme::{self, Theme};
 use crate::utils::icons::*;
 use crate::utils::typo::*;
-use crate::utils::{Scroll, icons, scroll_to};
+use crate::utils::{Scroll, scroll_to, scrollable};
 use iced::{
     Length, Padding, Task,
     alignment::Vertical,
     time::Instant,
-    widget::{
-        Button, Column, button, column, container, grid, popover, row, rule, scrollable, space,
-        text,
-    },
+    widget::{Button, Column, button, column, container, grid, popover, row, rule, space},
 };
 use registry::models::{CollectionId, CollectionView, collection::ItemId, collection::Items};
 use std::iter::Peekable;
@@ -224,50 +221,61 @@ impl CollectionPage {
         let header = {
             let title = container(h4(&collection.collection.name).selectable(true))
                 .clip(true)
-                .height(Length::Fit.max(56));
+                .height(Length::Fit.max(64));
 
             let title = row!(title)
                 .align_y(Vertical::Center)
                 .width(Length::Fill)
                 .spacing(10.0);
 
-            let title = if matches!(collection.collection.view, CollectionView::Hidden) {
-                let view = icon(view_unicode(collection.collection.view)).size(H3);
+            let tag = match collection.collection.view {
+                CollectionView::Pinned => Some("Pinned"),
+                CollectionView::Hidden => Some("Hidden"),
+                CollectionView::Shown => None,
+            }
+            .map(|tag| {
+                container(sized_medium(tag, H8 / RATIO))
+                    .padding([2, 6])
+                    .style(theme::container::bw)
+            });
 
-                title.push(view.boxed())
-            } else {
-                title
-            };
+            let title = column!(tag, title).spacing(4);
 
             let description = collection
                 .collection
                 .description
                 .as_deref()
                 .unwrap_or_default();
-            let description = container(regular(description).selectable(true))
-                .clip(true)
-                .width(Length::Fit.max(750))
-                .height(Length::Fill);
+            let description = scrollable(
+                container(regular(description).selectable(true))
+                    .clip(true)
+                    .width(Length::Fit.max(750)),
+            )
+            .height(Length::Fit.max(112));
 
             let play = {
-                let play = btn(id, PLAY, "Play", Message::Play(Items::All));
+                let btn = |s: &'static str, message: Message| {
+                    btn(id, PLAY, s, message).style(theme::button::text_primary_2)
+                };
 
-                let base = button(icon(ELLIPSIS_VER).size(H7))
-                    .style(theme::button::subtle_2)
+                let play = btn("Play all", Message::Play(Items::All)).style(theme::button::primary);
+
+                let base = button(icon(CHEV_DOWN).size(H7))
+                    .style(theme::button::primary)
                     .on_press(CollectionMessage {
                         id,
                         message: Message::PopOverPlay,
                     })
-                    .padding([8, 3]);
+                    .padding([8, 4]);
 
                 let hidden = popover(
                     base,
                     self.popover_play.then(|| {
                         let actions = column!(
-                            btn(id, PLAY, "Play movies", Message::Play(Items::Movies)),
-                            btn(id, PLAY, "Play shows", Message::Play(Items::Shows)),
-                            btn(id, PLAY, "Play seasons", Message::Play(Items::Seasons)),
-                            btn(id, PLAY, "Play episodes", Message::Play(Items::Episodes)),
+                            btn("Play movies", Message::Play(Items::Movies)),
+                            btn("Play shows", Message::Play(Items::Shows)),
+                            btn("Play seasons", Message::Play(Items::Seasons)),
+                            btn("Play episodes", Message::Play(Items::Episodes)),
                         )
                         .spacing(8);
 
@@ -276,6 +284,7 @@ impl CollectionPage {
                             .style(theme::container::bordered)
                     }),
                 )
+                .gap(4)
                 .on_close(CollectionMessage {
                     id,
                     message: Message::PopOverPlay,
@@ -285,53 +294,54 @@ impl CollectionPage {
             };
 
             let delete = {
-                let delete = delete_btn(
-                    id,
-                    "Delete",
-                    Message::Remove(collection.collection.name.clone()),
-                );
-
-                let base = button(icon(ELLIPSIS_VER).size(H7))
+                let base = button(icon(ELLIPSIS_HOR).size(H7))
                     .style(theme::button::subtle_2)
                     .on_press(CollectionMessage {
                         id,
                         message: Message::PopOverDelete,
                     })
-                    .padding([8, 3]);
+                    .padding([8, 8]);
 
                 let hidden = popover(
                     base,
                     self.popover_delete.then(|| {
                         let actions = column!(
-                            delete_btn(id, "Remove movies", Message::Delete(Items::Movies)),
-                            delete_btn(id, "Remove shows", Message::Delete(Items::Shows)),
-                            delete_btn(id, "Remove seasons", Message::Delete(Items::Seasons)),
-                            delete_btn(id, "Remove episodes", Message::Delete(Items::Episodes)),
+                            delete_btn(id, "Remove all movies", Message::Delete(Items::Movies)),
+                            delete_btn(id, "Remove all shows", Message::Delete(Items::Shows)),
+                            delete_btn(id, "Remove all seasons", Message::Delete(Items::Seasons)),
+                            delete_btn(id, "Remove all episodes", Message::Delete(Items::Episodes)),
+                            delete_btn(
+                                id,
+                                "Delete collection",
+                                Message::Remove(collection.collection.name.clone()),
+                            )
+                            .style(theme::button::text_danger_2)
                         )
                         .spacing(8);
 
                         container(actions)
-                            .padding([8, 12])
+                            .padding([4, 8])
                             .style(theme::container::bordered)
                     }),
                 )
+                .gap(4)
                 .on_close(CollectionMessage {
                     id,
                     message: Message::PopOverDelete,
                 });
 
-                row!(delete, hidden).spacing(2.0).align_y(Vertical::Center)
+                hidden
             };
 
             let actions = row!(
-                btn(id, ADD, "Add", Message::AddNewItem),
+                play,
+                btn(id, ADD, "Add items", Message::AddNewItem),
                 btn(id, EDIT, "Edit", Message::OpenConfig),
                 btn(id, VIDEO_CONFIG, "Rules", Message::Triggers),
-                play,
                 delete
             )
             .align_y(Vertical::Center)
-            .spacing(16.0);
+            .spacing(12.0);
 
             column!(title, description, actions)
                 .height(img_height)
@@ -452,8 +462,8 @@ impl CollectionPage {
         } else {
             let movies = {
                 let movies = {
-                    let content = movies
-                        .map(|thumbnail| thumbnail.compact(now, add, select, hover, shown, play));
+                    let content =
+                        movies.map(|thumbnail| thumbnail.compact(now, select, hover, shown, play));
 
                     column(content).spacing(16.0)
                 };
@@ -469,8 +479,8 @@ impl CollectionPage {
         } else {
             let shows = {
                 let shows = {
-                    let content = shows
-                        .map(|thumbnail| thumbnail.compact(now, add, select, hover, shown, play));
+                    let content =
+                        shows.map(|thumbnail| thumbnail.compact(now, select, hover, shown, play));
 
                     column(content).spacing(16.0)
                 };
@@ -485,8 +495,8 @@ impl CollectionPage {
         } else {
             let seasons = {
                 let seasons = {
-                    let content = seasons
-                        .map(|thumbnail| thumbnail.compact(now, add, select, hover, shown, play));
+                    let content =
+                        seasons.map(|thumbnail| thumbnail.compact(now, select, hover, shown, play));
 
                     column(content).spacing(16.0)
                 };
@@ -502,7 +512,7 @@ impl CollectionPage {
             let episodes = {
                 let episodes = {
                     let content = episodes
-                        .map(|thumbnail| thumbnail.compact(now, add, select, hover, shown, play));
+                        .map(|thumbnail| thumbnail.compact(now, select, hover, shown, play));
 
                     column(content).spacing(16.0)
                 };
@@ -703,19 +713,10 @@ fn delete_btn<'a>(
     label: &'a str,
     message: Message,
 ) -> Button<'a, CollectionMessage, impl Widget<CollectionMessage> + 'a, Theme> {
-    let icon = icons::icon(DELETE).style(|theme: &Theme| text::Style {
-        color: Some(theme.schema().danger.base.color),
-        selection: None,
-    });
-
-    button(
-        row!(icon, medium(label))
-            .spacing(10.0)
-            .align_y(iced::alignment::Vertical::Center),
-    )
-    .padding([6, 12])
-    .style(theme::button::subtle_2)
-    .on_press(CollectionMessage { id, message })
+    button(medium(label))
+        .padding([4, 8])
+        .style(theme::button::subtle_inv)
+        .on_press(CollectionMessage { id, message })
 }
 
 fn add(item: impl Into<ItemId>) -> Message {

@@ -153,10 +153,7 @@ pub fn icon<'a, Theme: 'a + text::Catalog>(unicode: char) -> Text<'a, Theme> {
 pub fn text_button<'a, Message>(
     unicode: char,
 ) -> Button<'a, Message, Text<'a, crate::Theme>, crate::Theme> {
-    use crate::theme::styles;
-    use iced::widget::button;
-
-    button(icon(unicode)).style(styles::button::text)
+    sized_button(unicode, P)
 }
 
 pub fn sized_button<'a, Message>(
@@ -167,4 +164,134 @@ pub fn sized_button<'a, Message>(
     use iced::widget::button;
 
     button(icon(unicode).size(size)).style(styles::button::text)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum Icons {
+    #[default]
+    Default = 0,
+    Icon1 = 1,
+    Icon2 = 2,
+    Icon3 = 3,
+    Icon4 = 4,
+    Icon5 = 5,
+    Icon6 = 6,
+    Icon7 = 7,
+    Icon8 = 8,
+    Icon9 = 9,
+    Icon10 = 10,
+    Icon11 = 11,
+    Icon12 = 12,
+    Icon13 = 13,
+    Icon14 = 14,
+    Icon15 = 15,
+    Icon16 = 16,
+    Icon17 = 17,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Icon {
+    id: Icons,
+}
+
+impl Icon {
+    pub fn to_u32(self) -> u32 {
+        self.id as u32
+    }
+
+    pub fn playlist() -> u32 {
+        Icons::Icon17 as u32
+    }
+
+    pub fn new(icon: Option<u32>) -> Self {
+        match icon {
+            Some(1) => Self { id: Icons::Icon1 },
+            Some(2) => Self { id: Icons::Icon2 },
+            Some(3) => Self { id: Icons::Icon3 },
+            Some(4) => Self { id: Icons::Icon4 },
+            Some(5) => Self { id: Icons::Icon5 },
+            Some(6) => Self { id: Icons::Icon6 },
+            Some(7) => Self { id: Icons::Icon7 },
+            Some(8) => Self { id: Icons::Icon8 },
+            Some(9) => Self { id: Icons::Icon9 },
+            Some(10) => Self { id: Icons::Icon10 },
+            Some(11) => Self { id: Icons::Icon11 },
+            Some(12) => Self { id: Icons::Icon12 },
+            Some(13) => Self { id: Icons::Icon13 },
+            Some(14) => Self { id: Icons::Icon14 },
+            Some(15) => Self { id: Icons::Icon15 },
+            Some(16) => Self { id: Icons::Icon16 },
+            Some(17) => Self { id: Icons::Icon17 },
+            _ => Self { id: Icons::Default },
+        }
+    }
+
+    pub fn unicode(self) -> char {
+        match self.id {
+            Icons::Default => COLLECTION_ICON,
+            Icons::Icon1 => UNFAVORITE,
+            Icons::Icon2 => MOVIE,
+            Icons::Icon3 => SHOW,
+            Icons::Icon4 => POPCORN,
+            Icons::Icon5 => FILM,
+            Icons::Icon6 => TODO,
+            Icons::Icon7 => SWORD,
+            Icons::Icon8 => HISTORY,
+            Icons::Icon9 => GHOST,
+            Icons::Icon10 => ALIEN,
+            Icons::Icon11 => CROWN,
+            Icons::Icon12 => MASKS,
+            Icons::Icon13 => TELESCOPE,
+            Icons::Icon14 => SOUP,
+            Icons::Icon15 => SPARKLES,
+            Icons::Icon16 => HAMBURGER,
+            Icons::Icon17 => PLAYLIST,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self.id {
+            Icons::Default => "Default",
+            Icons::Icon1 => "Favourites",
+            Icons::Icon2 => "Movies",
+            Icons::Icon3 => "Shows",
+            Icons::Icon4 => "Popcorn",
+            Icons::Icon5 => "Film",
+            Icons::Icon6 => "Watchlist",
+            Icons::Icon7 => "Anime",
+            Icons::Icon8 => "Recent",
+            Icons::Icon9 => "Horror",
+            Icons::Icon10 => "Sci-Fi",
+            Icons::Icon11 => "Top Rated",
+            Icons::Icon12 => "Drama",
+            Icons::Icon13 => "Discovery",
+            Icons::Icon14 => "Comfort",
+            Icons::Icon15 => "Magical",
+            Icons::Icon16 => "Casual",
+            Icons::Icon17 => "Playlist",
+        }
+    }
+
+    pub fn all() -> [Self; 18] {
+        [
+            Self { id: Icons::Default },
+            Self { id: Icons::Icon1 },
+            Self { id: Icons::Icon2 },
+            Self { id: Icons::Icon3 },
+            Self { id: Icons::Icon4 },
+            Self { id: Icons::Icon5 },
+            Self { id: Icons::Icon6 },
+            Self { id: Icons::Icon7 },
+            Self { id: Icons::Icon8 },
+            Self { id: Icons::Icon9 },
+            Self { id: Icons::Icon10 },
+            Self { id: Icons::Icon11 },
+            Self { id: Icons::Icon12 },
+            Self { id: Icons::Icon13 },
+            Self { id: Icons::Icon14 },
+            Self { id: Icons::Icon15 },
+            Self { id: Icons::Icon16 },
+            Self { id: Icons::Icon17 },
+        ]
+    }
 }

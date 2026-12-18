@@ -1,11 +1,11 @@
 use super::movie::MovieItem;
 use super::{HomeMessage, Layout, PageKind, ViewMessage};
-use crate::utils::{Scroll, scroll_to};
+use crate::utils::{Scroll, scroll_to, scrollable};
 use crate::{Element, Widget};
 use iced::{
     Length, Padding, Task,
     time::Instant,
-    widget::{self, column, container, grid, scrollable},
+    widget::{self, column, container, grid},
 };
 use registry::models::{ItemId, MovieId};
 
@@ -133,7 +133,6 @@ impl Movies {
         let content = movies.map(|movie| {
             movie.compact(
                 now,
-                MoviesMessage::Add,
                 MoviesMessage::Details,
                 MoviesMessage::Hovered,
                 MoviesMessage::Shown,

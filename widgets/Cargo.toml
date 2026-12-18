@@ -6,6 +6,9 @@ license.workspace = true
 
 [dependencies]
 iced.workspace = true
+serde.workspace = true
+smol_str.workspace = true
+num-traits = "0.2"
 
 [lints]
 workspace = true

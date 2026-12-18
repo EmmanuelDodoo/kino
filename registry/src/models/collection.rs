@@ -477,12 +477,14 @@ impl Collection {
     }
 }
 
+variants! {
 #[derive(Debug, Default, Clone, Copy, PartialEq, PartialOrd, Ord, Eq, Hash)]
 pub enum CollectionView {
-    Pinned = 0,
+    Pinned,
     #[default]
-    Shown = 1,
-    Hidden = 2,
+    Shown,
+    Hidden,
+}
 }
 
 impl CollectionView {

@@ -1,10 +1,10 @@
 use super::{HomeMessage, Layout, PageKind, ShowItem, ViewMessage};
 use crate::Widget;
-use crate::utils::{Scroll, scroll_to};
+use crate::utils::{Scroll, scroll_to, scrollable};
 use iced::{
     Length, Padding, Task,
     time::Instant,
-    widget::{self, column, container, grid, scrollable},
+    widget::{self, column, container, grid},
 };
 use registry::models::{ItemId, ShowId};
 
@@ -110,7 +110,6 @@ impl TvShows {
         let content = shows.map(|show| {
             show.compact(
                 now,
-                TvShowsMessage::Add,
                 TvShowsMessage::Details,
                 TvShowsMessage::Hovered,
                 TvShowsMessage::Shown,

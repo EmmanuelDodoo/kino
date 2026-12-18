@@ -1,10 +1,10 @@
 use super::{HomeMessage, PageKind, shared::*};
 use crate::Widget;
-use crate::utils::{Scroll, scroll_to};
+use crate::utils::{Scroll, scroll_to, scrollable};
 use iced::{
     Padding, Task,
     time::Instant,
-    widget::{self, container, grid, scrollable},
+    widget::{self, container, grid},
 };
 use registry::models::CollectionId;
 

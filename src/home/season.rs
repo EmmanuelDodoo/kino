@@ -1,19 +1,18 @@
 use super::episode::EpisodeItem;
+use super::shared::pages::*;
 use super::{HomeMessage, Layout, PageKind, ViewMessage, shared::*};
-use crate::theme::{self, Theme};
-use crate::utils::icons::*;
+use crate::theme;
 use crate::utils::typo::*;
-use crate::utils::{Scroll, empty, scroll_to};
+use crate::utils::{Scroll, empty, scroll_to, scrollable};
 use crate::{Element, Widget};
 use iced::{
     Animation, Color, ContentFit, Length, Task, task,
     time::Instant,
-    widget::{self, column, container, grid, image, image::Handle, scrollable, space, stack, text},
+    widget::{self, column, container, grid, image, image::Handle, space, stack},
 };
 use registry::models::{
     CollectionId, EpisodeId, ItemId, Media, Season, SeasonId, ShowId, SimpleCollection,
 };
-use std::iter::Peekable;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -109,7 +108,7 @@ impl SeasonPage {
     }
 
     pub fn show_tools(&self) -> bool {
-        true
+        false
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {
@@ -145,7 +144,6 @@ impl SeasonPage {
         let content = episodes.map(|thumbnail| {
             thumbnail.compact(
                 now,
-                Message::Add,
                 Message::Details,
                 Message::Hovered,
                 Message::Shown,
@@ -187,7 +185,7 @@ impl SeasonPage {
         now: Instant,
         layout: Layout,
         season: &'a SeasonItem,
-        memberships: Peekable<impl Iterator<Item = &'a SimpleCollection>>,
+        memberships: &'a [SimpleCollection],
         episodes: impl Iterator<Item = &'a EpisodeItem>,
     ) -> impl Widget<SeasonPageMessage> + 'a {
         let id = self.id;
@@ -199,26 +197,20 @@ impl SeasonPage {
             let details = page_details(
                 season.item.rating(),
                 season.item.release_year(),
-                format!(
-                    "{:02} Episode{}",
+                Some(format!(
+                    "{} Episode{}",
                     episodes,
                     if episodes != 1 { "s" } else { "" }
-                ),
+                )),
+                season.item.status,
             );
 
-            let tags = {
-                let values = [
-                    (
-                        season.item.show_name.clone(),
-                        Some(Message::Goto(PageKind::Show(season.item.show))),
-                    ),
-                    (format!("Season {:02}", season.item.number), None),
-                ];
+            let tags = page_breadcrumb([(
+                season.item.show_name.clone(),
+                Message::Goto(PageKind::Show(season.item.show)),
+            )]);
 
-                page_tags(values)
-            };
-
-            page_title(tags, season.item.name(), details, season.item.status)
+            page_title(tags, season.item.name(), details)
         };
 
         let header = page_header(
@@ -227,6 +219,7 @@ impl SeasonPage {
             Message::AddSelf,
             Message::Edit,
             Some(Message::Scan),
+            season.item.in_progress(),
         );
 
         let overview = page_overview(season.item.synopsis());
@@ -242,10 +235,8 @@ impl SeasonPage {
         let data = page_data(
             season.item.added_humaized(),
             season.item.watch_count(),
-            season.item.progress(),
             season.item.recent_humanized(),
             season.item.comments(),
-            Some(("Episodes", season.item.episodes, NUMBER)),
         );
 
         let nav = page_nav(
@@ -256,7 +247,7 @@ impl SeasonPage {
             Message::Sibbling(season.item.show, season.item.number + 1),
         );
 
-        let content = column!(header, overview, episodes, collections, data, nav).spacing(40);
+        let content = column!(header, overview, collections, episodes, data, nav).spacing(40);
 
         let content = page_layout(content, img, &self.scroll, Message::Scroll);
 
@@ -269,16 +260,27 @@ impl SeasonPage {
         layout: Layout,
         season: &'a SeasonItem,
         episodes: impl Iterator<Item = &'a EpisodeItem>,
-        memberships: Peekable<impl Iterator<Item = &'a SimpleCollection>>,
+        memberships: &'a [SimpleCollection],
     ) -> impl Widget<SeasonPageMessage> + 'a {
         let overlay = self.overlay(now, layout, season, memberships, episodes);
         let top = space::vertical();
 
         let overlay = column!(top, overlay);
 
-        let content = season.backdrop(Length::Fill, Length::FillPortion(3));
+        let content = column!(
+            season.backdrop(Length::Fill, Length::FillPortion(5)),
+            space::vertical().height(Length::FillPortion(2))
+        );
 
-        let content = stack![content, overlay];
+        let content = stack![
+            content,
+            page_fade(
+                std::f32::consts::FRAC_PI_2,
+                &[(0.0, 0.9), (0.35, 0.6), (0.65, 0.0)]
+            ),
+            page_fade(0.0, &[(0.0, 1.0), (0.3, 0.75), (0.75, 0.0)]),
+            overlay
+        ];
 
         content
     }
@@ -396,6 +398,10 @@ impl SeasonItem {
         }
     }
 
+    pub fn get_poster(&self) -> Option<image::Handle> {
+        self.poster.handle()
+    }
+
     pub fn backdrop<'a, Message: 'a>(
         &'a self,
         width: impl Into<Length>,
@@ -453,7 +459,6 @@ impl SeasonItem {
 
         let on_select = move |arg: SeasonId| Some((on_select)(arg));
 
-        let sample = self.sample_text;
         let episodes = self.item.episodes;
         let episodes = sized_medium(
             format!(
@@ -462,20 +467,7 @@ impl SeasonItem {
                 if episodes != 1 { "s" } else { "" }
             ),
             H8,
-        )
-        .style(move |theme: &Theme| {
-            if sample.is_some() {
-                text::Style {
-                    color: sample,
-                    selection: None,
-                }
-            } else {
-                text::Style {
-                    color: Some(theme.schema().primary.strong.text),
-                    selection: None,
-                }
-            }
-        });
+        );
         let overlay = card_overlay(
             self.item.as_ref(),
             on_add,
@@ -549,7 +541,6 @@ impl SeasonItem {
     pub fn compact<'a, Message: 'a + Clone>(
         &'a self,
         now: Instant,
-        on_add: impl Fn(SeasonId) -> Message + 'a,
         on_select: impl Fn(SeasonId) -> Message + 'a,
         on_hover: impl Fn(SeasonId, bool) -> Message + 'a,
         on_show: impl Fn(SeasonId, bool) -> Message + 'a,
@@ -557,24 +548,31 @@ impl SeasonItem {
     ) -> impl Widget<Message> + 'a {
         let id = self.item.id;
 
+        let episodes = self.item.episodes;
+        let episodes = sized_medium(
+            format!(
+                "{} episode{}",
+                episodes,
+                if episodes != 1 { "s" } else { "" }
+            ),
+            H8,
+        )
+        .width(76);
         let compact = Compact {
             selected: self.selected,
             poster: &self.poster,
             item: id,
             title: compact_title(self.item.name(), self.hovered),
             ratings: ratings(self.item.rating(), false),
-            progress: Some(compact_progress(self.item.status, self.item.progress())),
-            duration: Some(compact_duration(self.item.duration_short())),
+            progress: Some(compact_progress(
+                self.item.status,
+                self.item.progress(),
+                self.item.in_progress(),
+            )),
+            duration: Some(episodes.boxed()),
             recent: Some(compact_recent(self.item.recent_short())),
         };
 
-        compact.view(
-            now,
-            on_hover,
-            on_show,
-            (on_add)(id),
-            (on_select)(id),
-            (on_play)(id),
-        )
+        compact.view(now, on_hover, on_show, (on_select)(id), (on_play)(id))
     }
 }

@@ -3,7 +3,7 @@ use crate::utils::icons;
 use core::variants;
 use devutils::source::SourceSet;
 use iced::Color;
-pub use keys::{KeyPress, KeyStore};
+pub use keys::KeyStore;
 use serde::{Deserialize, Serialize, de, ser};
 use std::{
     path::{Path, PathBuf},
@@ -509,6 +509,7 @@ mod subtitles {
         }
     }
 }
+
 #[derive(Clone, Debug, Copy)]
 pub enum Screen {
     Home,
@@ -555,56 +556,52 @@ impl std::fmt::Display for Layout {
 variants! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
     pub enum HomeAction {
-        SettingsOpen,
-        CloseModal,
+        Back,
+        Forward,
         LayoutToggle,
+        SettingsOpen,
         RefreshContent,
         /// Refreshes both content and the side menu
         #[serde(rename = "RefreshAll")]
         Refresh,
         SearchToggle,
-        Back,
-        Forward,
         WishNew,
         SelectionStart,
+        CloseModal,
     }
 }
 
 impl HomeAction {
-    pub fn descr(&self) -> &str {
+    pub fn label(&self) -> &str {
         match self {
-            Self::SettingsOpen => "Opens the settings screen",
-            Self::CloseModal => "Closes the current modal",
-            Self::LayoutToggle => "Toggles the content layout",
-            Self::RefreshContent => "Refreshes only the current content",
-            Self::Refresh => "Refreshes both the current content and collections",
-            Self::SearchToggle => "Opens the search dialog",
-            Self::Back => "Navigates back to the previous page",
-            Self::Forward => "Navigates forward to the next page",
-            Self::SelectionStart => "Enters selection mode, adding clicked media to a new playlist",
-            Self::WishNew => "Navigates to the wishlist page and opens the new wishlist dialog",
+            Self::Back => "Back",
+            Self::Forward => "Forward",
+            Self::SearchToggle => "Search",
+            Self::SettingsOpen => "Open settings",
+            Self::RefreshContent => "Refresh page",
+            Self::Refresh => "Refresh everything",
+            Self::LayoutToggle => "Switch layout",
+            Self::SelectionStart => "New playlist",
+            Self::WishNew => "Add to wishlist",
+            Self::CloseModal => "Close dialog",
+        }
+    }
+
+    pub fn hint(&self) -> Option<&str> {
+        match self {
+            Self::RefreshContent => Some("Reloads what's on screen"),
+            Self::Refresh => Some("Also reloads the collections in the sidebar"),
+            Self::LayoutToggle => Some("Cycles through grid, list and compact"),
+            Self::SelectionStart => Some("Click media to add it, in the order you want it played"),
+            Self::WishNew => Some("Opens the wishlist with a new entry ready"),
+            _ => None,
         }
     }
 }
 
 impl std::fmt::Display for HomeAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Self::Back => "Back",
-                Self::Forward => "Forward",
-                Self::SearchToggle => "Search Toggle",
-                Self::Refresh => "Refresh",
-                Self::RefreshContent => "Refresh Content",
-                Self::LayoutToggle => "Layout Toggle",
-                Self::CloseModal => "Close Modal",
-                Self::SettingsOpen => "Settings Open",
-                Self::SelectionStart => "Selection Start",
-                Self::WishNew => "Wish New",
-            }
-        )
+        write!(f, "{}", self.label())
     }
 }
 
@@ -615,8 +612,6 @@ variants! {
         PlayNext,
         PlayPrevious,
         FullscreenToggle,
-        /// Used for either exiting fullscreen or closing modal windows
-        Exit,
         SeekBack,
         SeekBackShift,
         SeekFront,
@@ -627,80 +622,72 @@ variants! {
         SpeedIncrease,
         SpeedDecrease,
         SpeedReset,
+        SubtitlesToggle,
         VideoConfig,
         VideoComment,
+        PlaylistToggle,
         VideoCommentNew,
-        SubtitlesToggle,
         #[serde(rename = "CollectionAdd")]
         Add,
         CloseView,
         Back,
-        PlaylistToggle,
+        /// Used for either exiting fullscreen or closing modal windows
+        Exit,
     }
 
 }
 
 impl PlayerAction {
-    pub fn descr(&self) -> &str {
+    pub fn label(&self) -> &str {
         match self {
-            Self::PlayToggle => "Toggles Play/Pause",
-            Self::PlayNext => "Plays the next video",
-            Self::PlayPrevious => "Plays the previous video",
-            Self::FullscreenToggle => "Toggles full screen mode",
-            Self::Exit => "Exits either full screen mode or closes the current modal",
-            Self::SeekBack => "Rewind video",
-            Self::SeekBackShift => "Rewind video",
-            Self::SeekFront => "Fast forward video",
-            Self::SeekFrontShift => "Fast forward video",
-            Self::VolumeIncrease => "Increases the volume",
-            Self::VolumeDecrease => "Decreases the volume",
-            Self::MuteToggle => "Toggles mute",
-            Self::SpeedIncrease => "Increase playback rate",
-            Self::SpeedDecrease => "Decrease playback rate",
-            Self::SpeedReset => "Reset playback rate",
-            Self::VideoConfig => "Opens the video configuration menu",
-            Self::VideoComment => "Opens the video comment dialog",
-            Self::SubtitlesToggle => "Toggles video subtitles",
-            Self::Add => "Opens the add to collection dialog",
-            Self::CloseView => "Closes the current modal",
-            Self::Back => "Exits the video player",
-            Self::PlaylistToggle => "Toggles the playlist view",
-            Self::VideoCommentNew => "Starts a new comment on the current playback",
+            Self::PlayToggle => "Play / pause",
+            Self::PlayNext => "Next video",
+            Self::PlayPrevious => "Previous video",
+            Self::FullscreenToggle => "Fullscreen",
+            Self::SeekBack => "Seek back",
+            Self::SeekFront => "Seek front",
+            Self::SeekFrontShift => "Long seek front",
+            Self::SeekBackShift => "Long seek back",
+            Self::VolumeIncrease => "Volume up",
+            Self::VolumeDecrease => "Volume down",
+            Self::MuteToggle => "Mute",
+            Self::SpeedReset => "Normal speed",
+            Self::SpeedIncrease => "Faster",
+            Self::SpeedDecrease => "Slower",
+            Self::SubtitlesToggle => "Subtitles",
+            Self::VideoComment => "Comments",
+            Self::VideoCommentNew => "New comment",
+            Self::PlaylistToggle => "Playlist",
+            Self::VideoConfig => "Player settings",
+            Self::Add => "Add to collection",
+            Self::CloseView => "Close dialog",
+            Self::Exit => "Exit fullscreen or close",
+            Self::Back => "Leave player",
+        }
+    }
+
+    pub fn hint(&self) -> Option<&str> {
+        match self {
+            Self::SeekBack | Self::SeekFront => Some("By the seek step in Player settings"),
+            Self::SeekBackShift | Self::SeekFrontShift => {
+                Some("By the long seek step in Player settings")
+            }
+            Self::SpeedIncrease | Self::SpeedDecrease => {
+                Some("By the speed step in Player settings")
+            }
+            Self::VideoComment => Some("Shows or hides the comments panel"),
+            Self::VideoCommentNew => Some("Starts a comment at the current time"),
+            Self::PlaylistToggle => Some("Shows or hides the playlist"),
+            Self::Exit => Some("Closes an open dialog or panel first, otherwise leaves fullscreen"),
+            Self::Back => Some("Returns to the library"),
+            _ => None,
         }
     }
 }
 
 impl std::fmt::Display for PlayerAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Self::PlayToggle => "Play Toggle",
-                Self::PlayNext => "Play Next",
-                Self::PlayPrevious => "Play Previous",
-                Self::FullscreenToggle => "Fullscreen Toggle",
-                Self::Exit => "Exit",
-                Self::SeekBack => "Seek Back",
-                Self::SeekBackShift => "Seek Back Shift",
-                Self::SeekFront => "Seek Front",
-                Self::SeekFrontShift => "Seek Front Shift",
-                Self::VolumeIncrease => "Volume Increase",
-                Self::VolumeDecrease => "Volume Decrease",
-                Self::MuteToggle => "Mute Toggle",
-                Self::SpeedIncrease => "Speed Increase",
-                Self::SpeedDecrease => "Speed Decrease",
-                Self::SpeedReset => "Speed Reset",
-                Self::VideoConfig => "Video Config",
-                Self::VideoComment => "Video Comment",
-                Self::SubtitlesToggle => "Subtitles Toggle",
-                Self::Add => "Add",
-                Self::CloseView => "Close View",
-                Self::Back => "Back",
-                Self::PlaylistToggle => "Playlist Toggle",
-                Self::VideoCommentNew => "Video Comment New",
-            }
-        )
+        write!(f, "{}", self.label())
     }
 }
 
@@ -715,26 +702,18 @@ variants! {
 }
 
 impl SettingsAction {
-    pub fn descr(&self) -> &str {
+    pub fn label(&self) -> &str {
         match self {
-            Self::Cancel => "Discards changes and exits the settings screen",
-            Self::Up => "Navigates to the next sub-menu",
-            Self::Down => "Navigates to the previous sub-menu",
+            Self::Up => "Previous section",
+            Self::Down => "Next section",
+            Self::Cancel => "Discard and close",
         }
     }
 }
 
 impl std::fmt::Display for SettingsAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Self::Cancel => "Cancel",
-                Self::Down => "Down",
-                Self::Up => "Up",
-            }
-        )
+        write!(f, "{}", self.label())
     }
 }
 
@@ -743,16 +722,6 @@ pub enum Action {
     Home(HomeAction),
     Player(PlayerAction),
     Settings(SettingsAction),
-}
-
-impl Action {
-    pub fn descr(&self) -> &str {
-        match self {
-            Self::Home(action) => action.descr(),
-            Self::Player(action) => action.descr(),
-            Self::Settings(action) => action.descr(),
-        }
-    }
 }
 
 impl From<PlayerAction> for Action {

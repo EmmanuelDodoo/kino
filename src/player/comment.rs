@@ -1,14 +1,14 @@
 use crate::theme::{self, Theme};
-use crate::utils::{cancel_btn, icons, save_btn, typo};
+use crate::utils::{dialog_actions, icons, scrollable, typo};
 use fancy_regex::{Captures, Regex};
 use iced::{
     Length, Task,
-    alignment::{Horizontal, Vertical},
+    alignment::Horizontal,
     animation::Animation,
     time::{Instant, milliseconds},
     widget::{
         self, Widget, button, center_x, column, container, hover, markdown, operation, rich_text,
-        row, scrollable, sensor, text, text_editor,
+        sensor, text, text_editor,
     },
 };
 use registry::models::{self, CommentId, VideoId};
@@ -245,10 +245,9 @@ impl Comment {
                         },
                         Theme::highlight,
                     );
-                let cancel = cancel_btn().on_press(Message::cancel(id, timestamp));
-                let save = save_btn().on_press(Message::save(id, timestamp));
 
-                let btns = row!(save, cancel).spacing(40).align_y(Vertical::Center);
+                let btns =
+                    dialog_actions(Message::save(id, timestamp), Message::cancel(id, timestamp));
 
                 let content = column!(editor, btns)
                     .align_x(Horizontal::Center)

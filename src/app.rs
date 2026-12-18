@@ -10,8 +10,8 @@ use iced::{
 use tokio::sync::mpsc;
 
 use crate::Widget;
-use crate::config::{Action, Config, KeyPress, Layout, Screen};
-use crate::home::{self, Home, HomeMessage, WishThumbnailTask, shared};
+use crate::config::{Action, Config, Layout, Screen};
+use crate::home::{self, Home, HomeMessage, WishThumbnailTask};
 use crate::player::{Comment, Manager as Player, ManagerMessage as PlayerMessage, Playlist};
 use crate::settings::{Settings, SettingsMessage};
 use crate::theme::Theme;
@@ -39,7 +39,7 @@ use registry::models::{
 };
 use std::fs;
 use std::path::PathBuf;
-use widgets::toast;
+use widgets::{key::KeyPress, toast};
 
 #[derive(Debug, Clone, Copy)]
 pub enum FetchId {
@@ -212,7 +212,6 @@ pub enum Message {
     SettingsOpen,
     SaveSettings,
     Layout(Layout),
-    CaptureKeys(bool),
     Scan,
     ScanComplete(Vec<DirectoryId>),
     ScanCompleteMini,
@@ -298,8 +297,6 @@ pub struct App {
 
     db: db::Database,
 
-    is_capturing_keys: bool,
-
     auth_tx: mpsc::Sender<String>,
     rating_tx: mpsc::Sender<bool>,
 }
@@ -378,7 +375,6 @@ impl App {
             config,
             home,
             db,
-            is_capturing_keys: false,
             auth_tx,
             rating_tx,
         }
@@ -1052,33 +1048,33 @@ impl App {
             Message::KeyPress { key, modifiers } => {
                 let keypress = KeyPress::with_modifiers(key, modifiers);
 
-                if let Some(settings) = self.settings.as_mut()
-                    && self.is_capturing_keys
+                let capturing_key = self
+                    .settings
+                    .as_mut()
+                    .map(|settings| settings.capturing_key())
+                    .unwrap_or_default();
+
+                if capturing_key {
+                    return Task::none();
+                }
+
+                match self
+                    .config
+                    .keystore
+                    .action(keypress, self.screen)
+                    .map(|action| self.action(action, now))
                 {
-                    settings.captured_key(keypress)
-                } else {
-                    match self
-                        .config
-                        .keystore
-                        .action(keypress, self.screen)
-                        .map(|action| self.action(action, now))
-                    {
-                        Some(action) => action,
-                        None if matches!(self.screen, Screen::Home) => {
-                            self.home.command = modifiers.command();
-                            Task::none()
-                        }
-                        _ => Task::none(),
+                    Some(action) => action,
+                    None if matches!(self.screen, Screen::Home) => {
+                        self.home.set_command(modifiers.command());
+                        Task::none()
                     }
+                    _ => Task::none(),
                 }
             }
             Message::KeyRelease { modifiers, .. } => {
-                self.home.command = modifiers.command();
+                self.home.set_command(modifiers.command());
 
-                Task::none()
-            }
-            Message::CaptureKeys(capture) => {
-                self.is_capturing_keys = capture;
                 Task::none()
             }
             Message::Back => match self.screen {
@@ -1207,11 +1203,7 @@ impl App {
                                 return Message::anyhow(error).tasked();
                             }
                         };
-
-                        match self.player.as_mut() {
-                            Some(player) => player.fetched_collections(collections),
-                            None => self.home.fetch_collections_simple(collections),
-                        }
+                        self.home.fetch_collections_simple(collections)
                     }
                     FetchId::Shows => {
                         let thumbnails = match self
@@ -1865,7 +1857,7 @@ impl App {
                         search.clone(),
                         filter,
                         self.config.search_limit(),
-                        shared::SearchView::new,
+                        home::SearchView::new,
                     )
                     .context("Failed to fetch search results")
                 {
@@ -1882,6 +1874,19 @@ impl App {
                 self.home.loaded_search(items)
             }
             Message::FetchMembershipIds(item) => {
+                let collections = match self
+                    .db
+                    .get_collections(collection::Sort::View, SimpleCollection::from_row)
+                    .context("Fetching simple collections")
+                {
+                    Ok(collections) => {
+                        tracing::debug!("Fetched {} Simple Collections", collections.len());
+                        collections
+                    }
+                    Err(error) => {
+                        return Message::anyhow(error).tasked();
+                    }
+                };
                 let memberships = match self
                     .db
                     .get_item_membership_ids(item)
@@ -1898,7 +1903,7 @@ impl App {
                 };
 
                 match self.player.as_mut() {
-                    Some(player) => player.fetched_membership_ids(memberships),
+                    Some(player) => player.fetched_collections(collections, memberships),
 
                     None => self.home.fetched_memberships_ids(memberships),
                 }
@@ -2443,7 +2448,7 @@ impl App {
             Message::PlaylistSave(playlist) => {
                 let now = Local::now();
                 let name = format!("Saved Playlist#{}", now.format("%Y/%m/%d"));
-                let icon = shared::Icon::playlist();
+                let icon = icons::Icon::playlist();
 
                 let (new, query) =
                     Collection::new(name, None, CollectionView::Shown, Some(icon), None);
@@ -2708,7 +2713,14 @@ impl App {
         let content = match self.screen {
             Screen::Home => self
                 .home
-                .view(theme, self.now, self.config.general.show_dirs)
+                .view(
+                    theme,
+                    self.now,
+                    self.config.general.show_dirs,
+                    self.config
+                        .keystore
+                        .get_home_binding(crate::config::HomeAction::CloseModal),
+                )
                 .map(Message::Home)
                 .boxed(),
             Screen::Player => {
