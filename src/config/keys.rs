@@ -591,6 +591,14 @@ fn settings() -> impl Iterator<Item = (KeyPress, SettingsAction)> {
             key(Key::Named(Named::ArrowDown), None),
             SettingsAction::Down,
         ),
+        (
+            key(Key::Character("/".into()), None),
+            SettingsAction::Search,
+        ),
+        (
+            key(Key::Character("f".into()), Some(KeyModifier::Control)),
+            SettingsAction::Search,
+        ),
     ]
     .into_iter()
 }

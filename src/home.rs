@@ -160,7 +160,7 @@ impl CollectionConfig {
             Self {
                 id: Some(collection.id),
                 name: collection.name.clone(),
-                empty_name: collection.name.is_empty(),
+                empty_name: collection.name.trim().is_empty(),
                 description,
                 view: collection.view,
                 icon: Icon::new(collection.icon),
@@ -1438,7 +1438,7 @@ impl Home {
 
                 match csg {
                     ConfigMessage::Name(name) => {
-                        config.empty_name = name.is_empty();
+                        config.empty_name = name.trim().is_empty();
                         config.name = name;
                     }
                     ConfigMessage::Description(action) => {

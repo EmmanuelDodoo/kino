@@ -587,7 +587,7 @@ pub fn card_overlay<'a, Message: 'a + Clone, T: Media>(
             let base = theme::container::text_slate(theme);
 
             container::Style {
-                background: base.background.map(|b| b.scale_alpha(0.6)),
+                background: base.background.map(|b| b.scale_alpha(0.75)),
                 border: base.border.rounded(4.0),
                 ..base
             }

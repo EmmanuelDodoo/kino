@@ -1681,7 +1681,7 @@ pub mod slider {
             handle: Handle {
                 // shape: HandleShape::Circle { radius: radii.selectors },
                 shape: HandleShape::Rectangle {
-                    width: 12,
+                    width: 10,
                     border_radius: radii.selectors.into(),
                 },
                 background: color.into(),

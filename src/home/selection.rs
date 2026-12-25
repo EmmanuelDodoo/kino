@@ -266,7 +266,7 @@ impl State {
     fn popover(&self) -> impl Widget<Message> {
         let items = self.items.iter().enumerate().map(|(n, item)| {
             let size = H7;
-            let n = sized_medium(n, size).style(theme::text::primary);
+            let n = sized_medium(n+1, size).style(theme::text::primary);
             let image = {
                 let width = 36.0;
                 let height = width * 3.0 / 2.0;

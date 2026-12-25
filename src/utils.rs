@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 
 use crate::config::SubtitleDescription;
 pub use length::InterpolableLength;
-pub mod icons;
-pub mod typo;
-pub mod search;
 pub mod collection_add;
+pub mod icons;
+pub mod search;
+pub mod typo;
 use crate::theme::{self, Theme};
 use crate::{Element, Widget};
 pub use scrollable::scrollable;
@@ -338,6 +338,60 @@ pub fn segment_container<'a, W>(content: W) -> iced::widget::Container<'a, W, Th
         })
 }
 
+pub fn search_input<'a, Message: 'a + Clone>(
+    query: &'a str,
+    size: f32,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_clear: impl Optional<Message>,
+    placeholder: impl Optional<&'a str>,
+    width: impl Into<iced::Length>,
+    id: impl Optional<iced::widget::Id>,
+) -> impl Widget<Message> + 'a {
+    use iced::widget::{button, row, space, stack, text_input};
+    use iced::{Length, alignment::Vertical};
+
+    let on_clear = on_clear.option().map(|on_clear| {
+        button(icons::icon(icons::CANCEL).size(size))
+            .padding(0)
+            .on_press(on_clear)
+            .style(theme::button::text)
+    });
+
+    let has_clear = on_clear.is_some();
+
+    let v_padding = 5.0;
+    let h_padding = 5.0;
+    let padding = iced::padding::vertical(v_padding)
+        .left(h_padding + (size * 1.5))
+        .right(if has_clear {
+            (size * 1.25) + h_padding
+        } else {
+            h_padding
+        });
+
+    let placeholder = placeholder.option().unwrap_or("Search...");
+    let input = text_input(placeholder, query)
+        .on_input(on_input)
+        .width(width)
+        .size(size)
+        .font(typo::medium_font())
+        .padding(padding);
+
+    let input = match id.option() {
+        Some(id) => input.id(id),
+        None => input,
+    };
+
+    let search = icons::icon(icons::SEARCH).size(size);
+
+    let icons = row!(search, space::horizontal(), on_clear)
+        .height(Length::Fill)
+        .padding([v_padding, h_padding])
+        .align_y(Vertical::Center);
+
+    stack![input, icons]
+}
+
 pub mod scrollable {
     use crate::Theme;
     pub use iced::widget::scrollable::*;
@@ -369,6 +423,10 @@ impl Scroll {
             id: iced::widget::Id::unique(),
             offset: iced::widget::operation::scrollable::AbsoluteOffset::default(),
         }
+    }
+
+    pub fn scroll_to(&self) -> iced::Task<crate::app::Message> {
+        scroll_to(self.id.clone(), self.offset)
     }
 }
 

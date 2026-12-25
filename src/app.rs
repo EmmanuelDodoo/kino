@@ -2115,14 +2115,13 @@ impl App {
                 };
 
                 tracing::debug!("Saving settings");
+                let (config, directories) = settings.save();
 
-                self.home.layout(settings.config.layout());
-                self.home
-                    .recents_limit(settings.config.general.recents_limit);
+                self.home.layout(config.layout());
+                self.home.recents_limit(config.general.recents_limit);
 
                 let home_scroll = self.home.update_page_scroll();
 
-                let (config, directories) = settings.save();
                 let writer = self.config.span_writer.take();
 
                 let prev_rating = self.config.general.tmdb_rating;
@@ -2750,7 +2749,7 @@ impl App {
 
     pub fn theme_ref(&self) -> &Theme {
         match self.settings.as_ref() {
-            Some(settings) => settings.config.theme_ref(),
+            Some(settings) => settings.theme_ref(),
             None => self.config.theme_ref(),
         }
     }

@@ -1,4 +1,4 @@
-use super::{dialog_actions, modal_container, search};
+use super::{dialog_actions, modal_container, search, search_input};
 use super::{icons::*, scrollable, typo::*};
 use crate::{Widget, app, theme};
 use iced::{
@@ -121,20 +121,15 @@ impl State {
     {
         let title = sized_medium("Add to Collection", H6);
 
-        let search = {
-            let input = text_input("Find a collection", self.search.query())
-                .font(regular_font())
-                .on_input(Message::Search);
-
-            let close = button(icon(CANCEL))
-                .padding(0)
-                .on_press(Message::Clear)
-                .style(theme::button::text);
-
-            row!(icon(SEARCH), input, close)
-                .align_y(Vertical::Center)
-                .spacing(12)
-        }
+        let search = search_input(
+            self.search.query(),
+            P,
+            Message::Search,
+            Message::Clear,
+            "Find a collection...",
+            Length::Fill,
+            None,
+        )
         .map(T::from);
 
         let collections = self.search.hits().iter().filter_map(|hit| {
@@ -160,7 +155,7 @@ impl State {
 
             let btn = button(sized_medium("Create", H7))
                 .padding([5, 8])
-                .on_press_maybe((!self.new.is_empty()).then_some(on_new(self.new.clone())))
+                .on_press_maybe((!self.new.trim().is_empty()).then_some(on_new(self.new.clone())))
                 .style(theme::button::text_primary_2);
 
             row!(input, btn).align_y(Vertical::Center).spacing(8)

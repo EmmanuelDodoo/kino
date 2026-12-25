@@ -129,6 +129,8 @@ pub struct GeneralSettings {
     pub tmdb_rating: bool,
     pub default_source: SourceSet,
     pub show_dirs: bool,
+    #[serde(skip)]
+    pub config_dir: Option<PathBuf>,
 }
 
 impl GeneralSettings {
@@ -150,6 +152,7 @@ impl GeneralSettings {
             tmdb_rating: true,
             default_source: SourceSet::Tmdb,
             show_dirs: false,
+            config_dir: None,
         }
     }
 
@@ -171,6 +174,7 @@ impl GeneralSettings {
             tmdb_rating: true,
             default_source: SourceSet::Tmdb,
             show_dirs: true,
+            config_dir: Some(PathBuf::from(Config::DEV_PATH)),
         }
     }
 
@@ -185,6 +189,67 @@ impl GeneralSettings {
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
     }
+
+    pub fn config_dir(&self) -> Option<PathBuf> {
+        self.config_dir
+            .as_ref()?
+            .canonicalize()
+            .inspect_err(|error| {
+                let error = error.to_string();
+                tracing::error!(error);
+            })
+            .ok()
+    }
+
+    pub fn config_path(&self) -> Option<PathBuf> {
+        let path = self
+            .config_dir
+            .as_ref()
+            .map(|dir| dir.join(Config::CONFIG_PATH))?;
+
+        match path.canonicalize() {
+            Ok(path) => Some(path),
+            Err(error) => {
+                let error = error.to_string();
+                tracing::error!(error);
+                Some(path)
+            }
+        }
+    }
+
+    pub fn log_path(&self) -> Option<PathBuf> {
+        let path = self
+            .config_dir
+            .as_ref()
+            .map(|dir| dir.join(Config::LOG_FILE))?;
+
+        match path.canonicalize() {
+            Ok(path) => Some(path),
+            Err(error) => {
+                let error = error.to_string();
+                tracing::error!(error);
+                Some(path)
+            }
+        }
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.config_dir
+            .as_ref()
+            .map(|dir| dir.join("kino.db"))
+            .unwrap_or_else(|| [Config::DEV_PATH, "kino.db"].iter().collect())
+    }
+
+    pub fn images_path(&self) -> PathBuf {
+        self.config_dir
+            .as_ref()
+            .map(|dir| dir.join("images"))
+            .unwrap_or_else(|| [Config::DEV_PATH, "images"].iter().collect())
+    }
+
+    pub fn theme_ref(&self) -> &Theme {
+        &self.theme
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -195,8 +260,6 @@ pub struct Config {
     #[serde(rename = "keybindings", skip_serializing)]
     pub keystore: KeyStore,
     #[serde(skip)]
-    config_dir: Option<PathBuf>,
-    #[serde(skip)]
     pub span_writer: Option<tracing_appender::non_blocking::WorkerGuard>,
 }
 
@@ -206,7 +269,6 @@ impl Clone for Config {
             video,
             general,
             keystore,
-            config_dir,
             span_writer: _writer,
         } = self;
 
@@ -214,7 +276,6 @@ impl Clone for Config {
             video: video.clone(),
             general: general.clone(),
             keystore: keystore.clone(),
-            config_dir: config_dir.clone(),
             span_writer: None,
         }
     }
@@ -302,7 +363,7 @@ impl Config {
         let dir = dir.as_ref();
         let log = dir.join(Self::LOG_FILE);
 
-        self.config_dir = Some(dir.to_path_buf());
+        self.general.config_dir = Some(dir.to_path_buf());
         self.general.load_themes(theme);
         if let Some(bindings) = bindings {
             self.keystore = bindings;
@@ -366,7 +427,7 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<(), String> {
-        match &self.config_dir {
+        match &self.general.config_dir {
             Some(dir) => self.save_path(dir),
             None => self.save_path(Self::DEV_PATH),
         }
@@ -377,7 +438,6 @@ impl Config {
             video: VideoSettings::defaults(),
             general: GeneralSettings::defaults(),
             keystore: KeyStore::defaults(),
-            config_dir: None,
             span_writer: None,
         }
     }
@@ -388,7 +448,6 @@ impl Config {
             general: GeneralSettings::debug_defaults(),
             video: VideoSettings::defaults(),
             keystore: KeyStore::defaults(),
-            config_dir: Some(PathBuf::from(Self::DEV_PATH)),
             span_writer: None,
         };
 
@@ -400,7 +459,7 @@ impl Config {
     }
 
     pub fn theme_ref(&self) -> &Theme {
-        &self.general.theme
+        self.general.theme_ref()
     }
 
     pub fn layout(&self) -> Layout {
@@ -416,60 +475,23 @@ impl Config {
     }
 
     pub fn config_dir(&self) -> Option<PathBuf> {
-        self.config_dir
-            .as_ref()?
-            .canonicalize()
-            .inspect_err(|error| {
-                let error = error.to_string();
-                tracing::error!(error);
-            })
-            .ok()
+        self.general.config_dir()
     }
 
     pub fn config_path(&self) -> Option<PathBuf> {
-        let path = self
-            .config_dir
-            .as_ref()
-            .map(|dir| dir.join(Self::CONFIG_PATH))?;
-
-        match path.canonicalize() {
-            Ok(path) => Some(path),
-            Err(error) => {
-                let error = error.to_string();
-                tracing::error!(error);
-                Some(path)
-            }
-        }
+        self.general.config_path()
     }
 
     pub fn log_path(&self) -> Option<PathBuf> {
-        let path = self
-            .config_dir
-            .as_ref()
-            .map(|dir| dir.join(Self::LOG_FILE))?;
-
-        match path.canonicalize() {
-            Ok(path) => Some(path),
-            Err(error) => {
-                let error = error.to_string();
-                tracing::error!(error);
-                Some(path)
-            }
-        }
+        self.general.log_path()
     }
 
     pub fn db_path(&self) -> PathBuf {
-        self.config_dir
-            .as_ref()
-            .map(|dir| dir.join("kino.db"))
-            .unwrap_or_else(|| [Self::DEV_PATH, "kino.db"].iter().collect())
+        self.general.db_path()
     }
 
     pub fn images_path(&self) -> PathBuf {
-        self.config_dir
-            .as_ref()
-            .map(|dir| dir.join("images"))
-            .unwrap_or_else(|| [Self::DEV_PATH, "images"].iter().collect())
+        self.general.images_path()
     }
 
     pub fn fetching_interval(&self) -> Duration {
@@ -594,6 +616,7 @@ impl HomeAction {
             Self::LayoutToggle => Some("Cycles through grid, list and compact"),
             Self::SelectionStart => Some("Click media to add it, in the order you want it played"),
             Self::WishNew => Some("Opens the wishlist with a new entry ready"),
+            Self::SearchToggle => Some("Search for media"),
             _ => None,
         }
     }
@@ -698,6 +721,7 @@ variants! {
         Up,
         Down,
         Cancel,
+        Search,
     }
 }
 
@@ -707,6 +731,7 @@ impl SettingsAction {
             Self::Up => "Previous section",
             Self::Down => "Next section",
             Self::Cancel => "Discard and close",
+            Self::Search => "Search",
         }
     }
 }
