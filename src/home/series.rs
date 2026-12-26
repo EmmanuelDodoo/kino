@@ -115,27 +115,6 @@ impl ShowPage {
         scroll_to(self.scroll.id.clone(), self.scroll.offset)
     }
 
-    fn list<'a>(
-        &self,
-        now: Instant,
-        seasons: impl Iterator<Item = &'a SeasonItem>,
-    ) -> impl Widget<Message> + 'a {
-        let content = seasons.map(|thumbnail| {
-            thumbnail.list(
-                now,
-                Message::Add,
-                Message::Details,
-                Message::Hovered,
-                Message::Shown,
-                Message::Play,
-            )
-        });
-
-        let content = column(content).spacing(16);
-
-        content
-    }
-
     fn compact<'a>(
         &self,
         now: Instant,
@@ -227,7 +206,6 @@ impl ShowPage {
 
         let seasons = match layout {
             Layout::Grid => self.grid(now, seasons).boxed(),
-            Layout::List => self.list(now, seasons).boxed(),
             Layout::Compact => self.compact(now, seasons).boxed(),
         };
 
@@ -480,45 +458,6 @@ impl ShowItem {
         };
 
         card.view(now, Self::WIDTH, Self::HEIGHT, on_select, on_hover, on_show)
-    }
-
-    pub fn list<'a, Message: 'a + Clone>(
-        &'a self,
-        now: Instant,
-        on_add: impl Fn(ShowId) -> Message + 'a,
-        on_select: impl Fn(ShowId) -> Message + 'a,
-        on_hover: impl Fn(ShowId, bool) -> Message + 'a,
-        on_show: impl Fn(ShowId, bool) -> Message + 'a,
-        on_play: impl Fn(ShowId) -> Message + 'a,
-    ) -> impl Widget<Message> + 'a {
-        let seasons = self.item.seasons;
-        let seasons = format!("{} season{}", seasons, if seasons != 1 { "s" } else { "" });
-        let unique = h7(seasons);
-
-        let icon_inter = self.icon.interpolate(0.0, 1.0, now);
-        let list = List {
-            selected: self.selected,
-            poster: &self.poster,
-            item: self.item.id,
-            title: list_title(self.item.name(), self.hovered),
-            ratings: Some(ratings(self.item.rating(), true)),
-            synopsis: Some(synopsis(self.item.synopsis())),
-            bottom: Some(list_bottom(
-                self.item.id,
-                self.item.status,
-                self.item.progress(),
-                self.item.duration_full(),
-                unique,
-                on_add,
-            )),
-            overlay: Some(list_overlay(
-                self.sample_color,
-                self.sample_text,
-                icon_inter,
-            )),
-        };
-
-        list.view(now, on_select, on_hover, on_show, on_play)
     }
 
     pub fn compact<'a, Message: 'a + Clone>(

@@ -4193,20 +4193,6 @@ impl Home {
                         .height(grid::aspect_ratio(MovieItem::WIDTH, MovieItem::HEIGHT))
                         .boxed()
                 }
-                Layout::List => {
-                    let content = movies.map(|thumbnail| {
-                        thumbnail.list(
-                            now,
-                            |id| HomeMessage::OpenView(ViewMessage::Add(ItemId::Movie(id))),
-                            |id| HomeMessage::Goto(PageKind::Movie(id)),
-                            |id, hovered| HomeMessage::Hovered(ItemId::Movie(id), hovered),
-                            |id, shown| HomeMessage::Shown(ItemId::Movie(id), shown),
-                            |id| HomeMessage::Play(ItemId::Movie(id)),
-                        )
-                    });
-
-                    column(content).spacing(16.0).boxed()
-                }
                 Layout::Compact => {
                     let content = movies.map(|thumbnail| {
                         thumbnail.compact(
@@ -4252,20 +4238,6 @@ impl Home {
                         .fluid(ShowItem::WIDTH)
                         .height(grid::aspect_ratio(ShowItem::WIDTH, ShowItem::HEIGHT))
                         .boxed()
-                }
-                Layout::List => {
-                    let content = shows.map(|thumbnail| {
-                        thumbnail.list(
-                            now,
-                            |id| HomeMessage::OpenView(ViewMessage::Add(ItemId::Show(id))),
-                            |id| HomeMessage::Goto(PageKind::Show(id)),
-                            |id, hovered| HomeMessage::Hovered(ItemId::Show(id), hovered),
-                            |id, shown| HomeMessage::Shown(ItemId::Show(id), shown),
-                            |id| HomeMessage::Play(ItemId::Show(id)),
-                        )
-                    });
-
-                    column(content).spacing(16.0).boxed()
                 }
                 Layout::Compact => {
                     let content = shows.map(|thumbnail| {

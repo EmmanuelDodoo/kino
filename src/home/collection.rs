@@ -196,7 +196,6 @@ impl CollectionPage {
     ) -> impl Widget<CollectionMessage> + 'a {
         let id = self.id;
         let content = match layout {
-            Layout::List => self.list(now, movies, shows, seasons, episodes).boxed(),
             Layout::Grid => self.grid(now, movies, shows, seasons, episodes).boxed(),
             Layout::Compact => self.compact(now, movies, shows, seasons, episodes).boxed(),
         }
@@ -354,93 +353,6 @@ impl CollectionPage {
             .padding(20)
             .width(Length::Fill)
             .style(theme::container::bordered);
-
-        content
-    }
-
-    fn list<'a>(
-        &self,
-        now: Instant,
-        mut movies: Peekable<impl Iterator<Item = &'a MovieItem>>,
-        mut shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
-        mut seasons: Peekable<impl Iterator<Item = &'a SeasonItem>>,
-        mut episodes: Peekable<impl Iterator<Item = &'a EpisodeItem>>,
-    ) -> impl Widget<Message> + 'a {
-        let content = Column::new()
-            .spacing(40)
-            .padding(Padding::new(10.0).bottom(0));
-
-        let content = if movies.peek().is_none() {
-            content
-        } else {
-            let movies = {
-                let movies = {
-                    let content = movies
-                        .map(|thumbnail| thumbnail.list(now, add, select, hover, shown, play));
-
-                    column(content).spacing(16.0)
-                };
-
-                self.movie_expandable(movies)
-            };
-
-            content.push(movies.boxed())
-        };
-
-        let content = if shows.peek().is_none() {
-            content
-        } else {
-            let shows = {
-                let shows = {
-                    let content =
-                        shows.map(|thumbnail| thumbnail.list(now, add, select, hover, shown, play));
-
-                    column(content).spacing(16.0)
-                };
-
-                self.shows_expandable(shows)
-            };
-
-            content.push(shows.boxed())
-        };
-
-        let content = if seasons.peek().is_none() {
-            content
-        } else {
-            let seasons = {
-                let seasons = {
-                    let content = seasons
-                        .map(|thumbnail| thumbnail.list(now, add, select, hover, shown, play));
-
-                    column(content).spacing(16.0)
-                };
-
-                self.seasons_expandable(seasons)
-            };
-
-            content.push(seasons.boxed())
-        };
-
-        let content = if episodes.peek().is_none() {
-            content
-        } else {
-            let episodes = {
-                let episodes = {
-                    let content = episodes
-                        .map(|thumbnail| thumbnail.list(now, add, select, hover, shown, play));
-
-                    column(content).spacing(16.0)
-                };
-                self.episodes_expandable(episodes)
-            };
-            content.push(episodes.boxed())
-        };
-
-        let content = scrollable(content)
-            .auto_scroll(true)
-            .spacing(0.5)
-            .id(self.scroll.id.clone())
-            .on_scroll(Message::Scroll);
 
         content
     }

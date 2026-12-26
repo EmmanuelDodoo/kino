@@ -96,35 +96,6 @@ impl Movies {
         content.boxed()
     }
 
-    fn list<'a>(
-        &self,
-        now: Instant,
-        movies: impl Iterator<Item = &'a MovieItem>,
-    ) -> Element<'a, MoviesMessage> {
-        let content = movies.map(|movie| {
-            movie.list(
-                now,
-                MoviesMessage::Add,
-                MoviesMessage::Details,
-                MoviesMessage::Hovered,
-                MoviesMessage::Shown,
-                MoviesMessage::Play,
-            )
-        });
-
-        let content = column(content)
-            .spacing(16)
-            .padding(Padding::new(10.0).bottom(0));
-
-        let content = scrollable(content)
-            .auto_scroll(true)
-            .spacing(0.5)
-            .id(self.scroll.id.clone())
-            .on_scroll(MoviesMessage::Scroll);
-
-        content.boxed()
-    }
-
     fn compact<'a>(
         &self,
         now: Instant,
@@ -161,7 +132,6 @@ impl Movies {
     ) -> Element<'a, MoviesMessage> {
         match layout {
             Layout::Grid => self.grid(now, movies),
-            Layout::List => self.list(now, movies),
             Layout::Compact => self.compact(now, movies),
         }
     }

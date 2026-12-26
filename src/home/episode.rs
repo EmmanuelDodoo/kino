@@ -403,43 +403,6 @@ impl EpisodeItem {
         card.view(now, Self::WIDTH, Self::HEIGHT, on_select, on_hover, on_show)
     }
 
-    pub fn list<'a, Message: 'a + Clone>(
-        &'a self,
-        now: Instant,
-        on_add: impl Fn(EpisodeId) -> Message + 'a,
-        on_select: impl Fn(EpisodeId) -> Message + 'a,
-        on_hover: impl Fn(EpisodeId, bool) -> Message + 'a,
-        on_show: impl Fn(EpisodeId, bool) -> Message + 'a,
-        on_play: impl Fn(EpisodeId) -> Message + 'a,
-    ) -> impl Widget<Message> + 'a {
-        let unique = empty();
-
-        let icon_inter = self.icon.interpolate(0.0, 1.0, now);
-        let list = List {
-            selected: self.selected,
-            poster: &self.poster,
-            item: self.item.id,
-            title: list_title(self.item.name(), self.hovered),
-            ratings: Some(ratings(self.item.rating(), true)),
-            synopsis: Some(synopsis(self.item.synopsis())),
-            bottom: Some(list_bottom(
-                self.item.id,
-                self.item.status,
-                self.item.progress(),
-                self.item.duration_full(),
-                unique,
-                on_add,
-            )),
-            overlay: Some(list_overlay(
-                self.sample_color,
-                self.sample_text,
-                icon_inter,
-            )),
-        };
-
-        list.view(now, on_select, on_hover, on_show, on_play)
-    }
-
     pub fn compact<'a, Message: 'a + Clone>(
         &'a self,
         now: Instant,

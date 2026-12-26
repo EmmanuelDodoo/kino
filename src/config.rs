@@ -545,7 +545,6 @@ variants! {
     pub enum Layout {
         #[default]
         Grid,
-        List,
         Compact,
     }
 
@@ -555,7 +554,6 @@ impl Layout {
     pub fn icon(&self) -> char {
         match self {
             Self::Grid => icons::GRID,
-            Self::List => icons::LIST,
             Self::Compact => icons::COMPACT_LIST,
         }
     }
@@ -568,8 +566,7 @@ impl std::fmt::Display for Layout {
             "{}",
             match self {
                 Self::Grid => "Grid",
-                Self::List => "List",
-                Self::Compact => "Compact list",
+                Self::Compact => "List",
             }
         )
     }

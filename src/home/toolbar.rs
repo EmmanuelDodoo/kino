@@ -171,8 +171,7 @@ impl State {
 
     fn layout_toggle(&mut self) -> Task<app::Message> {
         self.layout = match self.layout {
-            Layout::Grid => Layout::List,
-            Layout::List => Layout::Compact,
+            Layout::Grid => Layout::Compact,
             Layout::Compact => Layout::Grid,
         };
 
@@ -621,13 +620,12 @@ impl State {
         .style(theme::button::subtle_2)
         .on_press(Message::Random);
 
-        let content = row!( filter, sort, space::horizontal(), layout, random)
+        let content = row!(filter, sort, space::horizontal(), layout, random)
             .spacing(12)
             .width(Length::Fill)
             .align_y(Vertical::Center);
 
-        container(content)
-            .padding([4, 8])
+        container(content).padding([4, 8])
     }
 }
 

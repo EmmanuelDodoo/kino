@@ -73,35 +73,6 @@ impl TvShows {
         scroll_to(self.scroll.id.clone(), self.scroll.offset)
     }
 
-    fn list<'a>(
-        &self,
-        now: Instant,
-        shows: impl Iterator<Item = &'a ShowItem>,
-    ) -> impl Widget<TvShowsMessage> + 'a {
-        let content = shows.map(|show| {
-            show.list(
-                now,
-                TvShowsMessage::Add,
-                TvShowsMessage::Details,
-                TvShowsMessage::Hovered,
-                TvShowsMessage::Shown,
-                TvShowsMessage::Play,
-            )
-        });
-
-        let content = column(content)
-            .spacing(16)
-            .padding(Padding::new(10.0).bottom(0));
-
-        let content = scrollable(content)
-            .auto_scroll(true)
-            .spacing(0.5)
-            .id(self.scroll.id.clone())
-            .on_scroll(TvShowsMessage::Scroll);
-
-        content
-    }
-
     fn compact<'a>(
         &self,
         now: Instant,
@@ -168,7 +139,6 @@ impl TvShows {
     ) -> impl Widget<TvShowsMessage> + 'a {
         match layout {
             Layout::Grid => self.grid(now, shows).boxed(),
-            Layout::List => self.list(now, shows).boxed(),
             Layout::Compact => self.compact(now, shows).boxed(),
         }
     }

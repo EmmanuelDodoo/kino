@@ -1,7 +1,6 @@
 use super::shared::pages::*;
 use super::{HomeMessage, PageKind, Scroll, ViewMessage, shared::*};
 use crate::theme;
-use crate::utils::icons::*;
 use crate::utils::typo::*;
 use crate::utils::{empty, scroll_to, scrollable};
 use crate::{Element, Widget};
@@ -10,7 +9,7 @@ use iced::{
     alignment::Vertical,
     task,
     time::Instant,
-    widget::{self, column, container, image, image::Handle, row, space, stack, text},
+    widget::{self, column, container, image, image::Handle, row, space, stack},
 };
 use registry::models::{
     Audio, CollectionId, ItemId, Media, Movie, MovieId, SimpleCollection, Subtitle, VideoInfo,
@@ -379,56 +378,6 @@ impl MovieItem {
         };
 
         card.view(now, Self::WIDTH, Self::HEIGHT, on_select, on_hover, on_show)
-    }
-
-    pub fn list<'a, Message: 'a + Clone>(
-        &'a self,
-        now: Instant,
-        on_add: impl Fn(MovieId) -> Message + 'a,
-        on_select: impl Fn(MovieId) -> Message + 'a,
-        on_hover: impl Fn(MovieId, bool) -> Message + 'a,
-        on_show: impl Fn(MovieId, bool) -> Message + 'a,
-        on_play: impl Fn(MovieId) -> Message + 'a,
-    ) -> impl Widget<Message> + 'a {
-        let unique = {
-            use iced::font::{Font, Weight};
-
-            let release = self.item.release_year().map(|release| {
-                text(release).size(H8).font(Font {
-                    weight: Weight::Semibold,
-                    ..Default::default()
-                })
-            });
-
-            let icon = icon(CALENDAR).size(H7);
-
-            row!(icon, release).align_y(Vertical::Center).spacing(3.0)
-        };
-
-        let icon_inter = self.icon.interpolate(0.0, 1.0, now);
-        let list = List {
-            selected: self.selected,
-            poster: &self.poster,
-            item: self.item.id,
-            title: list_title(self.item.name(), self.hovered),
-            ratings: Some(ratings(self.item.rating(), true)),
-            synopsis: Some(synopsis(self.item.synopsis())),
-            bottom: Some(list_bottom(
-                self.item.id,
-                self.item.status,
-                self.item.progress(),
-                self.item.duration_full(),
-                unique,
-                on_add,
-            )),
-            overlay: Some(list_overlay(
-                self.sample_color,
-                self.sample_text,
-                icon_inter,
-            )),
-        };
-
-        list.view(now, on_select, on_hover, on_show, on_play)
     }
 
     pub fn compact<'a, Message: 'a + Clone>(
