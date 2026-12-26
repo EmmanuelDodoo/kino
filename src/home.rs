@@ -4478,12 +4478,12 @@ impl Home {
             None
         };
 
-        let content = if show_tools
-            || self
-                .current_page()
-                .map(|page| page.is_home())
-                .unwrap_or_default()
-        {
+        let show_titlebar_on_page = self
+            .current_page()
+            .map(|page| page.is_home() || page.is_collections() || page.is_wishlist())
+            .unwrap_or_default();
+
+        let content = if show_tools || show_titlebar_on_page {
             let top = container(column!(top, rule::horizontal(1.0),));
             let content_area = stack![content_area, bottom(status)];
 
@@ -4537,7 +4537,7 @@ impl Home {
                 .map(HomeMessage::Movies)
                 .boxed(),
             (State::Collections(collections), Some(Page::Collections(page))) => page
-                .view(collections.iter(), now)
+                .view(collections, now)
                 .map(HomeMessage::Collections)
                 .boxed(),
             // todo: Needed?
@@ -5218,6 +5218,14 @@ impl Home {
                 self.goto(PageKind::Wishlist, now).chain(new)
             }
         }
+    }
+
+    pub fn collection_sort(&self) -> registry::models::collection::Sort {
+        let Some(Page::Collections(page)) = self.current_page() else {
+            return registry::models::collection::Sort::default();
+        };
+
+        page.get_sort()
     }
 
     pub fn fetched_recents(

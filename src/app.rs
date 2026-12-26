@@ -1192,7 +1192,7 @@ impl App {
                     FetchId::CollectionsSimple => {
                         let collections = match self
                             .db
-                            .get_collections(collection::Sort::View, SimpleCollection::from_row)
+                            .get_collections(collection::Sort::view(), SimpleCollection::from_row)
                             .context("Fetching simple collections")
                         {
                             Ok(collections) => {
@@ -1446,10 +1446,10 @@ impl App {
                         Task::batch([self.home.fetched_movie(movie), task.map(Message::MovieTask)])
                     }
                     FetchId::Collections => {
-                        //todo: collection sorts
+                        let sort = self.home.collection_sort();
                         let collections = match self
                             .db
-                            .get_collections(collection::Sort::default(), Collection::from_row)
+                            .get_collections(sort, Collection::from_row)
                             .context("Failed to fetch collections")
                         {
                             Ok(collections) => {
@@ -1876,7 +1876,7 @@ impl App {
             Message::FetchMembershipIds(item) => {
                 let collections = match self
                     .db
-                    .get_collections(collection::Sort::View, SimpleCollection::from_row)
+                    .get_collections(collection::Sort::view(), SimpleCollection::from_row)
                     .context("Fetching simple collections")
                 {
                     Ok(collections) => {

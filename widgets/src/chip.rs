@@ -1,3 +1,4 @@
+// Code mostly produced by Claude Opus 5.5
 use iced::{
     Background, Color, Event, Length, Padding, Pixels, Rectangle, Shadow, Size, Vector,
     advanced::{

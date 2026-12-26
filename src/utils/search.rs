@@ -1,3 +1,4 @@
+//! Code mostly produced by Claude Opus 5.5
 //! In-memory search for UI lists: filters, ranks and highlights rows as the
 //! user types. It only depends on `std`, so the file can be copied anywhere.
 //!

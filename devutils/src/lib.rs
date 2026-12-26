@@ -2,6 +2,9 @@ pub mod image_ops;
 pub mod scan;
 pub mod source;
 pub mod thumbnails;
+mod collage;
+
+pub use collage::collage;
 
 #[derive(Debug, Clone)]
 pub struct Image {

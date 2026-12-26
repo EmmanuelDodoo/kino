@@ -249,7 +249,7 @@ impl CollectionPage {
             let description = scrollable(
                 container(regular(description).selectable(true))
                     .clip(true)
-                    .width(Length::Fit.max(750)),
+                    .width(Length::Fill),
             )
             .height(Length::Fit.max(112));
 

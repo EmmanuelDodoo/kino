@@ -2,7 +2,8 @@ use crate::theme::{self, Theme};
 use crate::utils::empty;
 use crate::utils::icons::*;
 use crate::utils::typo::*;
-use devutils::image_ops::{collage, sample_complement};
+use devutils::collage;
+use devutils::image_ops::sample_complement;
 use iced::{
     Color, ContentFit, Length, Task,
     alignment::{Horizontal, Vertical},
@@ -303,18 +304,29 @@ impl CollectionThumbnail {
 
     pub fn new(collection: Collection) -> (Self, Task<CollectionTask>) {
         let id = collection.id;
-        let paths = collection.posters.clone().into_iter().flatten();
+        let paths = collection
+            .posters
+            .clone()
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
 
-        let task = Task::future(async move { collage(paths, Self::WIDTH, Self::HEIGHT) }).and_then(
-            move |collage| {
-                image::allocate(to_handle(collage)).map(move |res| CollectionTask {
-                    id,
-                    kind: CollectionTaskKind::Image(res),
-                })
-            },
-        );
+        let (task, collage) = if paths.is_empty() {
+            (Task::none(), Image::Default)
+        } else {
+            let task = Task::future(async move { collage(paths, Self::WIDTH, Self::HEIGHT) })
+                .and_then(move |collage| {
+                    image::allocate(to_handle(collage)).map(move |res| CollectionTask {
+                        id,
+                        kind: CollectionTaskKind::Image(res),
+                    })
+                });
 
-        let collage = Image::Loading(false);
+            let collage = Image::Loading(false);
+
+            (task, collage)
+        };
+
         (
             Self {
                 collage,
@@ -346,29 +358,15 @@ impl CollectionThumbnail {
     }
 
     pub fn collage<'a, Message: 'a>(&'a self, now: Instant) -> impl Widget<Message> + 'a {
+        let width = Self::WIDTH;
+        let height = Self::HEIGHT;
         match &self.collage {
-            Image::Loading(_) | Image::Default => {
-                let len = self.collection.name.len().min(2);
-                let name = self.collection.name.get(..len).unwrap_or_default();
-
-                let font = display_font();
-                let text = text(name).size(H1 * 2.75).font(font);
-
-                center(text)
-                    .height(Self::HEIGHT)
-                    .width(Self::WIDTH)
-                    .style(move |theme| {
-                        let default = theme::container::dark(theme);
-                        let border = default.border.rounded(IMAGE_RADIUS);
-
-                        container::Style { border, ..default }
-                    })
-                    .boxed()
-            }
+            Image::Loading(_) => skeleton(width, height),
+            Image::Default => self.default(width, height),
             Image::Ready { allocation } => image(allocation.handle())
                 .border_radius(IMAGE_RADIUS)
-                .height(Self::HEIGHT)
-                .width(Self::WIDTH)
+                .height(height)
+                .width(width)
                 .content_fit(ContentFit::Contain)
                 .boxed(),
             Image::Shown {
@@ -376,8 +374,8 @@ impl CollectionThumbnail {
                 fade_in,
             } => image(allocation.handle())
                 .border_radius(IMAGE_RADIUS)
-                .height(Self::HEIGHT)
-                .width(Self::WIDTH)
+                .height(height)
+                .width(width)
                 .content_fit(ContentFit::Contain)
                 .opacity(fade_in.interpolate(0.0, 1.0, now))
                 .scale(fade_in.interpolate(1.2, 1.0, now))
@@ -385,13 +383,35 @@ impl CollectionThumbnail {
         }
     }
 
+    fn default<'a, Message: 'a>(
+        &'a self,
+        width: impl Into<Length>,
+        height: impl Into<Length>,
+    ) -> Element<'a, Message> {
+        let icon = icon(Icon::new(self.collection.icon).unicode())
+            .size(H1 * 2.5)
+            .style(theme::text::bw);
+        let text = sized_medium("No items yet", P).style(theme::text::bw);
+
+        let content = column!(icon, text).spacing(8).align_x(Horizontal::Center);
+
+        center(content)
+            .height(height)
+            .width(width)
+            .style(move |theme| {
+                let default = theme::container::dark(theme);
+                let border = default.border.rounded(IMAGE_RADIUS);
+
+                container::Style { border, ..default }
+            })
+            .boxed()
+    }
+
     pub fn view<'a, Message: 'a + Clone>(
         &'a self,
         on_select: impl Fn(CollectionId) -> Message + 'a,
         now: Instant,
     ) -> impl Widget<Message> + 'a {
-        let width = Self::CARD_WIDTH;
-        let height = Self::CARD_HEIGHT;
         let padding = [3, 6];
 
         let name = {
@@ -403,11 +423,14 @@ impl CollectionThumbnail {
                 .clip(true)
         };
 
+        let width = Self::CARD_WIDTH;
+        let height = Length::Fill;
+
         let img = match &self.collage {
             Image::Ready { allocation } => image(allocation.handle())
                 .border_radius(IMAGE_RADIUS)
-                .width(Self::CARD_WIDTH)
-                .height(Length::Fill)
+                .width(width)
+                .height(height)
                 .content_fit(ContentFit::Fill)
                 .boxed(),
             Image::Shown {
@@ -415,32 +438,18 @@ impl CollectionThumbnail {
                 fade_in,
             } => image(allocation.handle())
                 .border_radius(IMAGE_RADIUS)
-                .width(Self::CARD_WIDTH)
-                .height(Length::Fill)
+                .width(width)
+                .height(height)
                 .content_fit(ContentFit::Fill)
                 .opacity(fade_in.interpolate(0.0, 1.0, now))
                 .scale(fade_in.interpolate(1.2, 1.0, now))
                 .boxed(),
-            Image::Loading(_) | Image::Default => {
-                let len = self.collection.name.len().min(2);
-                let name = self.collection.name.get(..len).unwrap_or_default();
-
-                let font = display_font();
-                let text = text(name).size(H1 * 2.60).font(font);
-
-                center(text)
-                    .clip(true)
-                    .width(Self::CARD_WIDTH)
-                    .height(Length::Fill)
-                    .style(move |theme| {
-                        let default = theme::container::dark(theme);
-                        let border = default.border.rounded(IMAGE_RADIUS);
-
-                        container::Style { border, ..default }
-                    })
-                    .boxed()
-            }
+            Image::Loading(_) => skeleton(width, height),
+            Image::Default => self.default(width, height),
         };
+
+        let width = Self::CARD_WIDTH;
+        let height = Self::CARD_HEIGHT;
 
         let img = container(img).width(width);
 
@@ -453,6 +462,36 @@ impl CollectionThumbnail {
 
         content
     }
+}
+
+fn skeleton<'a, Message: 'a>(
+    width: impl Into<Length>,
+    height: impl Into<Length>,
+) -> Element<'a, Message> {
+    container(empty())
+        .width(width)
+        .height(height)
+        .style(|theme: &Theme| {
+            use iced::{gradient, theme::palette::lighten};
+            let border = theme::container::dark(theme).border.rounded(IMAGE_RADIUS);
+            let schema = theme.schema();
+
+            let base = schema.background.weak.color;
+
+            let gradient = gradient::Linear::new(std::f32::consts::FRAC_PI_4)
+                .add_stop(0.0, base)
+                .add_stop(0.35, lighten(base, 0.04))
+                .add_stop(0.5, lighten(base, 0.09))
+                .add_stop(0.65, lighten(base, 0.04))
+                .add_stop(1.0, base);
+
+            container::Style {
+                background: Some(gradient.into()),
+                border,
+                ..Default::default()
+            }
+        })
+        .boxed()
 }
 
 pub fn to_color(color: devutils::Color) -> Color {
@@ -732,14 +771,6 @@ pub fn card_poster_helper<'a, Message: 'a>(
             .content_fit(ContentFit::Fill)
     };
 
-    let empty = || {
-        container(empty())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(theme::container::dark)
-            .boxed()
-    };
-
     match poster {
         Image::Ready { allocation } => view(allocation.handle()).boxed(),
         Image::Shown {
@@ -748,13 +779,11 @@ pub fn card_poster_helper<'a, Message: 'a>(
         } => view(allocation.handle())
             .opacity(fade_in.interpolate(0.0, 1.0, now))
             .scale(scale * fade_in.interpolate(1.15, 1.0, now))
-            .boxed()
-            ,
-        // todo: Could make this a linear gradient skeleton
-        Image::Loading(_) => empty(),
+            .boxed(),
+        Image::Loading(_) => skeleton(Length::Fill, Length::Fill),
         Image::Default => match DEFAULT_POSTER.as_ref() {
             Some(handle) => view(handle).boxed(),
-            _ => empty(),
+            _ => skeleton(Length::Fill, Length::Fill),
         },
     }
 }
@@ -1050,14 +1079,6 @@ pub fn compact_poster<'a, Message: 'a + Clone>(
                 .content_fit(ContentFit::Cover)
         };
 
-        let empty = || {
-            container(empty())
-                .width(width)
-                .height(width)
-                .style(theme::container::dark)
-                .boxed()
-        };
-
         match poster {
             Image::Ready { allocation } => view(allocation.handle()).boxed(),
             Image::Shown {
@@ -1069,9 +1090,9 @@ pub fn compact_poster<'a, Message: 'a + Clone>(
                 .boxed(),
             Image::Default => match DEFAULT_POSTER.as_ref() {
                 Some(handle) => view(handle).boxed(),
-                None => empty(),
+                None => skeleton(width, width),
             },
-            Image::Loading(_) => empty(),
+            Image::Loading(_) => skeleton(width, width),
         }
     };
 
