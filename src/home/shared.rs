@@ -933,19 +933,6 @@ pub fn image_poster<'a, Message: 'a>(
             .content_fit(fit)
     };
 
-    let empty = move || {
-        container(empty())
-            .height(height)
-            .width(width)
-            .style(move |theme| {
-                let default = theme::container::dark(theme);
-                let border = default.border.rounded(IMAGE_RADIUS);
-
-                container::Style { border, ..default }
-            })
-            .boxed()
-    };
-
     match poster {
         Image::Ready { allocation } => view(allocation.handle()).boxed(),
         Image::Shown {
@@ -955,10 +942,10 @@ pub fn image_poster<'a, Message: 'a>(
             .opacity(fade_in.interpolate(0.0, 1.0, now))
             .scale(fade_in.interpolate(1.2, 1.0, now))
             .boxed(),
-        Image::Loading(_) => empty(),
+        Image::Loading(_) => skeleton(width, height),
         Image::Default => match DEFAULT_POSTER.as_ref() {
             Some(handle) => view(handle).boxed(),
-            _ => empty(),
+            _ => skeleton(width, height),
         },
     }
 }

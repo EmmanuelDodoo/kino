@@ -179,7 +179,7 @@ pub fn draw_config(config: &CollectionConfig) -> impl Widget<HomeMessage> {
 
     let content = column!(header, content, actions).spacing(16);
 
-    modal_container(content).width(width).padding([20, 20])
+    modal_container(content).width(width).padding([12, 20])
 }
 
 pub fn draw_delete_confirm<'a>(
@@ -1170,187 +1170,10 @@ pub fn draw_delete_trigger<'a>(
     content
 }
 
-pub fn draw_wishlist<'a>(state: &'a WishNewState) -> impl Widget<HomeMessage> + 'a {
-    let width = 550;
-    let height = 325;
-    let size = P;
-    let padding = Padding::from([6, 6]);
-
-    let name = {
-        let name = match state.kind {
-            WishKindSelection::Movie => "Movie name",
-            _ => "Show name",
-        };
-        let is_root = matches!(
-            state.kind,
-            WishKindSelection::Show | WishKindSelection::Movie
-        );
-
-        let label = medium(name);
-
-        let input_style = theme::text_input::required(state.invalid_name());
-
-        let input = text_input("", state.name())
-            .id(state.name_input.clone())
-            .on_input(|input| HomeMessage::WishViewMessage(WishViewMessage::Name(input)))
-            .on_submit_maybe(is_root.then_some(HomeMessage::WishViewMessage(WishViewMessage::Save)))
-            .font(regular_font())
-            .padding(padding)
-            .size(P)
-            .style(input_style)
-            .width(Length::Fill);
-
-        column!(label, input).spacing(3)
-    };
-
-    let extra: Option<Element<'_, HomeMessage>> = match state.kind {
-        WishKindSelection::Show | WishKindSelection::Movie => None,
-        WishKindSelection::Season => {
-            let label = medium("Season number:");
-            let input_style = theme::text_input::required(state.invalid_season());
-
-            let input = text_input("", state.season())
-                .id(state.season_input.clone())
-                .on_input(|input| HomeMessage::WishViewMessage(WishViewMessage::Season(input)))
-                .align_x(Horizontal::Right)
-                .font(regular_font())
-                .size(P)
-                .padding([4, 6])
-                .style(input_style)
-                .width(40.0);
-
-            Some(
-                row!(label, input)
-                    .spacing(12.0)
-                    .align_y(Vertical::Center)
-                    .boxed(),
-            )
-        }
-        WishKindSelection::Episode => {
-            let padding = [4, 6];
-
-            let season = {
-                let label = medium("Season number:");
-                let input_style = theme::text_input::required(state.invalid_season());
-
-                let input = text_input("", state.season())
-                    .id(state.season_input.clone())
-                    .on_input(|input| HomeMessage::WishViewMessage(WishViewMessage::Season(input)))
-                    .font(regular_font())
-                    .align_x(Horizontal::Right)
-                    .size(P)
-                    .padding(padding)
-                    .style(input_style)
-                    .width(40.0);
-
-                row!(label, input).spacing(12.0).align_y(Vertical::Center)
-            };
-
-            let episode = {
-                let label = medium("Episode number:");
-                let input_style = theme::text_input::required(state.invalid_episode());
-
-                let input = text_input("", state.episode())
-                    .id(state.episode_input.clone())
-                    .on_input(|input| HomeMessage::WishViewMessage(WishViewMessage::Episode(input)))
-                    .size(P)
-                    .align_x(Horizontal::Right)
-                    .font(regular_font())
-                    .padding(padding)
-                    .style(input_style)
-                    .width(40.0);
-
-                row!(label, input).spacing(12.0).align_y(Vertical::Center)
-            };
-
-            Some(
-                row!(season, episode)
-                    .spacing(40)
-                    .align_y(Vertical::Center)
-                    .boxed(),
-            )
-        }
-    };
-
-    let source = {
-        let label = medium("Source:");
-        let handle = picklist_handle(size);
-
-        let source = pick_list(Some(state.source), SourceSet::VARIANTS, |source| {
-            source.to_str().to_owned()
-        })
-        .style(theme::pick_list::default)
-        .font(regular_font())
-        .on_select(|kind| HomeMessage::WishViewMessage(WishViewMessage::Source(kind)))
-        .handle(handle)
-        .padding([5, 10])
-        .text_size(size);
-
-        row!(label, space::horizontal(), source)
-            .spacing(40.0)
-            .align_y(Vertical::Center)
-    };
-
-    let kind = {
-        let label = medium("Media Type:");
-        let handle = picklist_handle(size);
-
-        let kind = pick_list(Some(state.kind), WishKindSelection::VARIANTS, |kind| {
-            match kind {
-                WishKindSelection::Movie => "Movie",
-                WishKindSelection::Show => "Show",
-                WishKindSelection::Season => "Season",
-                WishKindSelection::Episode => "Episode",
-            }
-            .to_owned()
-        })
-        .style(theme::pick_list::default)
-        .font(regular_font())
-        .on_select(|kind| HomeMessage::WishViewMessage(WishViewMessage::Kind(kind)))
-        .handle(handle)
-        .padding([5, 10])
-        .text_size(size);
-
-        row!(label, space::horizontal(), kind)
-            .spacing(40.0)
-            .align_y(Vertical::Center)
-    };
-
-    let id = {
-        let label = medium("Source Id (optional):");
-
-        let input = text_input("", &state.source_id)
-            .on_input(|input| HomeMessage::WishViewMessage(WishViewMessage::SourceId(input)))
-            .align_x(Horizontal::Right)
-            .style(theme::text_input::default)
-            .font(regular_font())
-            .size(P)
-            .padding([4, 6])
-            .width(80.0);
-
-        row!(label, space::horizontal(), input).align_y(Vertical::Center)
-    };
-
-    let actions = column!(dialog_actions(
-        HomeMessage::WishViewMessage(WishViewMessage::Save),
-        HomeMessage::CloseModal
-    ))
-    .align_x(Horizontal::Center)
-    .width(Length::Fill);
-
-    let content = column!(name, extra, kind, source, id).spacing(16.0);
-
-    let content = column!(content, actions).spacing(20.0);
-
-    modal_container(content)
-        .width(width)
-        .height(Length::Fit.max(height))
-}
-
 pub fn draw_wish<'a>(wish: &'a WishThumbnail, now: Instant) -> impl Widget<HomeMessage> + 'a {
     modal_container(wish.modal(now).map(HomeMessage::Wishlist))
-        .width(450)
-        .padding([8, 12])
+        // .width(450)
+        .padding([20, 20])
         .align_y(Vertical::Top)
 }
 
@@ -1864,7 +1687,7 @@ fn media_rating<'a, Message: 'a + Clone>(
     let label = media_label("Rating");
 
     let stars = {
-    let rating = rating.parse::<f32>().ok();
+        let rating = rating.parse::<f32>().ok();
 
         rating_stars(rating, on_rate)
     };

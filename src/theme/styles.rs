@@ -948,6 +948,20 @@ pub mod text_input {
         }
     }
 
+    pub fn required_secondary(invalid: bool) -> impl Fn(&Theme, Status) -> Style {
+        move |theme: &Theme, status| {
+            let danger = theme.schema().danger.strong.color;
+            let default = secondary(theme, status);
+            let border = if invalid && matches!(status, text_input::Status::Focused { .. }) {
+                default.border.color(danger)
+            } else {
+                default.border
+            };
+
+            text_input::Style { border, ..default }
+        }
+    }
+
     /// The default style of a [`TextInput`].
     pub fn default(theme: &Theme, status: Status) -> Style {
         let schema = theme.schema();

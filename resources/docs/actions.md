@@ -54,3 +54,4 @@ This document describes the available application actions in Kino. Actions are p
 | Cancel | Discards changes and exits the settings screen |
 |   Up   | Navigates to the next sub-menu                 |
 |  Down  | Navigates to the previous sub-menu             |
+|  Search  | Search for a setting             |

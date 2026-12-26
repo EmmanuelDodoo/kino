@@ -1,6 +1,5 @@
 use crate::theme::{self, Theme};
 use crate::{Element, Widget};
-use core::variants;
 use iced::{
     Length, Padding, Subscription, Task,
     alignment::{Horizontal, Vertical},
@@ -20,6 +19,7 @@ mod draws;
 mod episode;
 mod movie;
 mod movies;
+mod new_wish;
 mod pages;
 mod search;
 mod season;
@@ -38,12 +38,12 @@ use draws::*;
 use registry::models::{
     Audio, AudioId, Collection, CollectionId, CollectionView, Directory, DirectoryId, Episode,
     EpisodeId, Media, MediaType, Movie, MovieId, Season, SeasonId, Show, ShowId, SimpleCollection,
-    Subtitle, SubtitleId, VideoInfo, VideoInfoId, Wish, WishId, WishKind,
+    Subtitle, SubtitleId, VideoInfo, VideoInfoId, Wish, WishId,
     collection::{
         ItemId, Items,
         triggers::{self, Comparison, DeleteId, DeleteTrigger, InsertId, InsertTrigger, Logic},
     },
-    media, wish,
+    media,
 };
 use registry::{filter::Filter, sort::Sort};
 
@@ -238,27 +238,6 @@ pub enum TriggerMessage {
 }
 
 #[derive(Debug, Clone)]
-pub enum WishViewMessage {
-    Name(String),
-    Kind(WishKindSelection),
-    Source(SourceSet),
-    Season(String),
-    Episode(String),
-    SourceId(String),
-    Save,
-}
-
-variants! {
-#[derive(Debug, Clone, Copy, PartialEq)]
-    pub enum WishKindSelection {
-        Movie,
-        Show,
-        Season,
-        Episode,
-    }
-}
-
-#[derive(Debug, Clone)]
 pub enum MovieEditMessage {
     Name(String),
     Overview(text_editor::Action),
@@ -346,107 +325,6 @@ pub enum EpisodeEditMessage {
     PickPath,
     Path(Option<PathBuf>),
     Save,
-}
-
-#[derive(Debug, Clone)]
-pub struct WishNewState {
-    id: Option<WishId>,
-    name: String,
-    season: String,
-    season_num: Option<u16>,
-    episode: String,
-    episode_num: Option<u16>,
-    pub kind: WishKindSelection,
-    pub name_input: widget::Id,
-    pub season_input: widget::Id,
-    pub episode_input: widget::Id,
-    pub source: SourceSet,
-    pub source_id: String,
-}
-
-impl WishNewState {
-    fn new(source: SourceSet) -> (Self, widget::Id) {
-        let name = widget::Id::unique();
-
-        (
-            Self {
-                id: None,
-                name: String::default(),
-                season: String::default(),
-                episode: String::default(),
-                season_num: None,
-                episode_num: None,
-                kind: WishKindSelection::Movie,
-                name_input: name.clone(),
-                season_input: widget::Id::unique(),
-                episode_input: widget::Id::unique(),
-                source,
-                source_id: String::default(),
-            },
-            name,
-        )
-    }
-
-    fn edit(wish: &Wish) -> (Self, widget::Id) {
-        let name_input = widget::Id::unique();
-
-        let source = SourceSet::from_str(&wish.source);
-        let (kind, season_num, episode_num) = match &wish.kind {
-            wish::WishKind::Movie { .. } => (WishKindSelection::Movie, None, None),
-            wish::WishKind::Show { .. } => (WishKindSelection::Show, None, None),
-            wish::WishKind::Season { number, .. } => {
-                (WishKindSelection::Season, Some(*number), None)
-            }
-            wish::WishKind::Episode { season, number, .. } => {
-                (WishKindSelection::Episode, Some(*season), Some(*number))
-            }
-        };
-
-        let season = season_num.map(|num| num.to_string()).unwrap_or_default();
-        let episode = episode_num.map(|num| num.to_string()).unwrap_or_default();
-
-        (
-            Self {
-                id: Some(wish.id),
-                name: wish.name.clone(),
-                season,
-                episode,
-                season_num,
-                episode_num,
-                kind,
-                name_input: name_input.clone(),
-                season_input: widget::Id::unique(),
-                episode_input: widget::Id::unique(),
-                source,
-                source_id: String::default(),
-            },
-            name_input,
-        )
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn season(&self) -> &str {
-        &self.season
-    }
-
-    pub fn episode(&self) -> &str {
-        &self.episode
-    }
-
-    pub fn invalid_name(&self) -> bool {
-        self.name.trim().is_empty()
-    }
-
-    pub fn invalid_episode(&self) -> bool {
-        self.episode_num.is_none() || self.episode.trim().is_empty()
-    }
-
-    pub fn invalid_season(&self) -> bool {
-        self.season_num.is_none() || self.season.trim().is_empty()
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -730,7 +608,7 @@ pub enum Modal {
         removed_deletes: Vec<DeleteTrigger>,
     },
     Selection(selection::State),
-    WishNew(WishNewState),
+    NewWish(new_wish::State),
     WishDrawer(WishId),
 }
 
@@ -873,7 +751,7 @@ pub enum HomeMessage {
     Back,
     Forward,
     CollectionConfig(ConfigMessage),
-    WishViewMessage(WishViewMessage),
+    NewWish(new_wish::Message),
     RemoveCollection,
     RemoveCollectionItems(CollectionId, Items),
     SearchMessage(search::Message),
@@ -1295,12 +1173,12 @@ impl Home {
                                     return Task::none();
                                 };
 
-                                WishNewState::edit(wish)
+                                new_wish::State::edit(wish)
                             }
-                            None => WishNewState::new(default_source),
+                            None => new_wish::State::new(default_source),
                         };
 
-                        let view = Modal::WishNew(view);
+                        let view = Modal::NewWish(view);
 
                         (
                             view,
@@ -1489,175 +1367,25 @@ impl Home {
 
                 task
             }
-            HomeMessage::WishViewMessage(wsg) => {
-                let Some(Modal::WishNew(state)) = self.modal.as_mut() else {
+            HomeMessage::NewWish(wsg) => {
+                let Some(Modal::NewWish(state)) = self.modal.as_mut() else {
                     return Task::none();
                 };
 
-                match wsg {
-                    WishViewMessage::Name(name) => {
-                        state.name = name;
-                        Task::none()
-                    }
-                    WishViewMessage::Kind(kind) => {
-                        state.kind = kind;
-                        Task::none()
-                    }
-                    WishViewMessage::Source(source) => {
-                        state.source = source;
-                        Task::none()
-                    }
-                    WishViewMessage::SourceId(id) => {
-                        state.source_id = id;
-                        Task::none()
-                    }
-                    WishViewMessage::Season(season) => {
-                        state.season = season;
-                        let value = state.season.trim();
+                let edit = match &self.state {
+                    State::Wishlist(list) => list
+                        .iter()
+                        .find(|wish| Some(wish.item.id) == state.id)
+                        .map(|wish| wish.item.as_ref()),
+                    _ => None,
+                };
 
-                        match value.parse::<u16>() {
-                            Ok(value) => {
-                                state.season_num = Some(value);
-                                Task::none()
-                            }
-                            Err(error) => {
-                                state.season_num = None;
-                                let focus = operation::focus(state.season_input.clone());
-                                let msg = Message::error(error, true).tasked();
+                let (task, close_modal) = state.update(wsg, edit);
 
-                                Task::batch([focus, msg])
-                            }
-                        }
-                    }
-                    WishViewMessage::Episode(episode) => {
-                        state.episode = episode;
-                        let value = state.episode.trim();
-
-                        match value.parse::<u16>() {
-                            Ok(value) => {
-                                state.episode_num = Some(value);
-                                Task::none()
-                            }
-                            Err(error) => {
-                                state.episode_num = None;
-                                let focus = operation::focus(state.episode_input.clone());
-                                let msg = Message::error(error, true).tasked();
-
-                                Task::batch([focus, msg])
-                            }
-                        }
-                    }
-                    WishViewMessage::Save => {
-                        let wish_kind = || match state.kind {
-                            WishKindSelection::Movie => Ok(WishKind::movie()),
-                            WishKindSelection::Show => Ok(WishKind::show()),
-                            WishKindSelection::Season => {
-                                let Some(season) = state.season_num else {
-                                    let msg =
-                                        Message::error("Invalid season number", false).tasked();
-                                    let focus = operation::focus(state.season_input.clone());
-
-                                    return Err(Task::batch([focus, msg]));
-                                };
-
-                                Ok(WishKind::season(season))
-                            }
-                            WishKindSelection::Episode => {
-                                let Some(season) = state.season_num else {
-                                    let msg =
-                                        Message::error("Invalid season number", false).tasked();
-                                    let focus = operation::focus(state.season_input.clone());
-
-                                    return Err(Task::batch([focus, msg]));
-                                };
-
-                                let Some(episode) = state.episode_num else {
-                                    let msg =
-                                        Message::error("Invalid episode number", false).tasked();
-                                    let focus = operation::focus(state.episode_input.clone());
-
-                                    return Err(Task::batch([focus, msg]));
-                                };
-
-                                Ok(WishKind::episode(season, episode))
-                            }
-                        };
-
-                        match state.id {
-                            Some(id) => {
-                                let State::Wishlist(wishlist) = &self.state else {
-                                    return Task::none();
-                                };
-
-                                let Some(wish) = wishlist
-                                    .iter()
-                                    .find(|wish| wish.item.id == id)
-                                    .map(|wish| wish.item.as_ref())
-                                else {
-                                    return Task::none();
-                                };
-
-                                if state.invalid_name() {
-                                    let msg = Message::error("Invalid name", false).tasked();
-                                    let focus = operation::focus(state.name_input.clone());
-
-                                    return Task::batch([focus, msg]);
-                                }
-
-                                let kind = match wish_kind() {
-                                    Ok(kind) => kind,
-                                    Err(error) => {
-                                        return error;
-                                    }
-                                };
-
-                                let prev_source = (state.source.to_str() != wish.source)
-                                    .then(|| SourceSet::from_str(&wish.source));
-
-                                let source_id = state.source.source_id(&state.source_id);
-
-                                let msg = Message::Wish(WishMessage::Update {
-                                    wish: id,
-                                    name: state.name().to_owned(),
-                                    kind,
-                                    source: state.source,
-                                    prev_source,
-                                    source_id,
-                                })
-                                .tasked();
-
-                                Task::batch([msg, self.close_modal()])
-                            }
-                            None => {
-                                if state.invalid_name() {
-                                    let msg = Message::error("Invalid name", false).tasked();
-                                    let focus = operation::focus(state.name_input.clone());
-
-                                    return Task::batch([focus, msg]);
-                                }
-
-                                let kind = match wish_kind() {
-                                    Ok(kind) => kind,
-                                    Err(error) => {
-                                        return error;
-                                    }
-                                };
-
-                                let source = state.source;
-                                let source_id = state.source.source_id(&state.source_id);
-                                let wish = Message::Wish(WishMessage::New {
-                                    name: state.name.clone(),
-                                    source,
-                                    kind,
-                                    source_id,
-                                })
-                                .tasked();
-                                let close = self.close_modal();
-
-                                Task::batch([close, wish])
-                            }
-                        }
-                    }
+                if close_modal {
+                    Task::batch([task, self.close_modal()])
+                } else {
+                    task
                 }
             }
             HomeMessage::MovieEdit(msg) => {
@@ -4516,7 +4244,7 @@ impl Home {
             (State::Collections(_), None) => center("Loading").boxed(),
             (State::Wishlist(_), None) => center("Loading").boxed(),
             (State::Wishlist(wishlist), Some(Page::Wishlist(page))) => page
-                .view(wishlist.iter(), now)
+                .view(wishlist, now)
                 .map(HomeMessage::Wishlist)
                 .boxed(),
             (
@@ -4724,7 +4452,9 @@ impl Home {
                         })
                         .bottom()
                 }
-                Modal::WishNew(state) => modalize(content, draw_wishlist(state), toggle),
+                Modal::NewWish(state) => {
+                    modalize(content, state.view().map(HomeMessage::NewWish), toggle)
+                }
                 Modal::WishDrawer(id) => {
                     let State::Wishlist(wishlist) = &self.state else {
                         return default(content);
