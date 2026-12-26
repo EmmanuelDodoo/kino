@@ -1113,20 +1113,22 @@ pub fn compact_progress<'a, Message: 'a>(
             if in_progress {
                 let slider = widget::progress_bar(0.0..=1.0, progress).girth(3);
 
-                let progress = (progress * 1000.0).round() / 10.0;
-                let progress = mono_bold(format!("{}%", progress)).size(size);
+                let progress = mono_bold(format!("{:.0}%", progress * 100.0)).size(size);
 
                 row!(slider, progress)
                     .align_y(Vertical::Center)
                     .spacing(8)
                     .boxed()
             } else {
-                let text = if progress > 0.98 {
-                    "Watched"
+                if progress > 0.98 {
+                    sized_medium("Watched", size)
+                        .style(theme::text::suw)
+                        .boxed()
                 } else {
-                    "Unwatched"
-                };
-                sized_medium(text, size).style(theme::text::suw).boxed()
+                    sized_medium("Unwatched", size)
+                        .style(theme::text::bw)
+                        .boxed()
+                }
             }
         }
     };

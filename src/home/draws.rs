@@ -1863,7 +1863,11 @@ fn media_rating<'a, Message: 'a + Clone>(
 ) -> impl Widget<Message> + 'a {
     let label = media_label("Rating");
 
-    let stars = rating_stars(rating, on_rate);
+    let stars = {
+    let rating = rating.parse::<f32>().ok();
+
+        rating_stars(rating, on_rate)
+    };
 
     let content = {
         let extra = sized_regular("/5", P);
@@ -1886,7 +1890,7 @@ fn media_rating<'a, Message: 'a + Clone>(
 }
 
 pub fn rating_stars<'a, Message: 'a + Clone>(
-    rating: &'a str,
+    rating: Option<f32>,
     on_rate: impl Fn(u8) -> Message + 'a,
 ) -> impl Widget<Message> + 'a {
     let star = move |unicode: char, value: u8| {
@@ -1895,8 +1899,6 @@ pub fn rating_stars<'a, Message: 'a + Clone>(
             .style(theme::button::text)
             .on_press(on_rate(value + 1))
     };
-
-    let rating = rating.parse::<f32>().ok();
 
     match rating {
         Some(value) => {

@@ -740,8 +740,15 @@ fn play(item: impl Into<ItemId>) -> Message {
 }
 
 fn section_label<'a>(label: &'a str, shown: bool) -> impl Widget<Message> + 'a {
-    let shown = if shown { CHEV_UP } else { CHEV_DOWN };
-    let icon = icon(shown).size(H6);
+    let content = if shown {
+        ("Collapse", CHEV_UP)
+    } else {
+        ("Expand", CHEV_DOWN)
+    };
+
+    let icon = row!(icon(content.1).size(H7), sized_medium(content.0, H7))
+        .align_y(Vertical::Center)
+        .spacing(2);
     let label = h6(label);
 
     let label = row!(label, space::horizontal(), icon).align_y(Vertical::Center);

@@ -404,7 +404,7 @@ pub fn page_data<'a, Message: 'a>(
             "Last watched",
             recent.unwrap_or(String::from("Never")),
         )),
-        (count > 0).then(|| item("Times watched", count.to_string())),
+        Some(item("Times watched", count.to_string())),
         (comments > 0).then(|| item("Comments", comments.to_string())),
     ];
 

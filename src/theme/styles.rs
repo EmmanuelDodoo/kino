@@ -689,7 +689,9 @@ pub mod button {
                 ..base
             },
             Status::Hovered => Style {
-                background: Some(schema.background.strong.color.into()),
+                background: Some(schema.background.weak.color.into()),
+                // background: Some(schema.primary.weak.color.scale_alpha(0.75).into()),
+                // text_color: schema.primary.weak.text,
                 ..base
             },
             Status::Disabled => disabled(base),

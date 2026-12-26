@@ -6,8 +6,8 @@ use iced::{
     alignment::{Horizontal, Vertical},
     time::Instant,
     widget::{
-        self, bottom, button, center, column, container, grid, operation, pick_list, popover, row,
-        rule, space, stack, text, text_editor, text_input,
+        self, bottom, button, center, column, container, grid, operation, row, rule, space, stack,
+        text, text_editor,
     },
 };
 use std::collections::{HashMap, HashSet};
@@ -27,6 +27,7 @@ mod selection;
 mod series;
 mod shared;
 mod shows;
+mod toolbar;
 mod wishlist;
 
 use crate::app::{
@@ -44,17 +45,12 @@ use registry::models::{
     },
     media, wish,
 };
-use registry::{
-    filter::{self, Filter},
-    sort::{Sort, SortKind},
-};
+use registry::{filter::Filter, sort::Sort};
 
 use crate::app::{FetchId, Message, WishMessage};
 use crate::config::{HomeAction, Layout};
 use crate::utils::collection_add;
-use crate::utils::{
-    Scroll, empty, icons, icons::*, picklist_handle, scroll_to, scrollable, tooltip, typo::*,
-};
+use crate::utils::{Scroll, empty, icons, icons::*, scroll_to, scrollable, typo::*};
 
 use collection::{CollectionMessage, CollectionPage};
 use collections::{Collections, CollectionsMessage};
@@ -77,32 +73,6 @@ pub use wishlist::WishThumbnailTask;
 use wishlist::{WishThumbnail, Wishlist, WishlistMessage};
 
 const SIDEBAR_WIDTH: f32 = 250.0;
-
-#[derive(Debug, Clone)]
-pub enum FilterMessage {
-    Mode,
-    Clear,
-    ProgressKind(filter::ProgressKind),
-    ProgressComp,
-    RatingKind(filter::RatingKind),
-    RatingComp,
-    CommentsNum(String),
-    CommentsComp,
-    ReleaseYear(String),
-    ReleaseComp,
-    DurationHours(String),
-    DurationMinutes(String),
-    DurationComp,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub enum SortMessage {
-    AddSort(SortKind),
-    RemoveSort(SortKind),
-    ReverseSort(SortKind),
-    Clear,
-    ToggleReverse,
-}
 
 #[derive(Debug, Clone)]
 pub enum ConfigMessage {
@@ -888,10 +858,7 @@ pub enum State {
 
 #[derive(Debug, Clone)]
 pub enum HomeMessage {
-    ToggleSort,
-    ToggleFilter,
-    Filter(FilterMessage),
-    Sort(SortMessage),
+    Toolbar(toolbar::Message),
     Movies(MoviesMessage),
     Shows(TvShowsMessage),
     Collection(CollectionMessage),
@@ -903,7 +870,6 @@ pub enum HomeMessage {
     ShowPage(ShowPageMessage),
     SeasonPage(SeasonPageMessage),
     Settings,
-    Random,
     Back,
     Forward,
     CollectionConfig(ConfigMessage),
@@ -921,7 +887,6 @@ pub enum HomeMessage {
     ModalToggled(bool),
     Play(ItemId),
     PlayCollection { id: CollectionId, items: Items },
-    ToggleLayout,
     Goto(PageKind),
     NewCollection,
     NewCollectionAdd(String),
@@ -943,7 +908,6 @@ pub enum HomeMessage {
     GotoSeason(ShowId, u16),
     ScanShow(ShowId),
     ScanSeason(SeasonId),
-    SortsPopover,
 }
 
 impl From<collection_add::Message> for HomeMessage {
@@ -964,13 +928,7 @@ pub struct Home {
 
     directories: Vec<Directory>,
 
-    layout: Layout,
-    sort: Sort,
-    filters: Filter,
-
-    show_sorts: bool,
-    show_filters: bool,
-    sorts_popover: bool,
+    toolbar: toolbar::State,
 
     modal: ModalState,
 
@@ -1028,13 +986,8 @@ impl Home {
             current_page: Some(PageKind::Home),
             pages: [(PageKind::Home, Page::Home)].into(),
 
-            layout,
-            sort,
-            filters,
+            toolbar: toolbar::State::new(layout, filters, sort),
 
-            show_sorts: false,
-            show_filters: false,
-            sorts_popover: false,
             state: State::Loading,
             scroll: Scroll::new(),
             collections: Vec::default(),
@@ -3584,188 +3537,12 @@ impl Home {
             }
             HomeMessage::Back => self.back(now, false),
             HomeMessage::Forward => self.forward(now),
-            HomeMessage::ToggleLayout => self.layout_toggle(),
-            HomeMessage::Sort(ssg) => {
-                match ssg {
-                    SortMessage::AddSort(kind) => self.sort.push(kind),
-                    SortMessage::RemoveSort(kind) => self.sort.remove(kind),
-                    SortMessage::ReverseSort(kind) => self.sort.reverse_kind(kind),
-                    SortMessage::Clear => self.sort.clear(),
-                    SortMessage::ToggleReverse => self.sort.reverse(),
+            HomeMessage::Toolbar(tsg) => {
+                //
+                match self.toolbar.update(tsg) {
+                    Some(task) => Task::batch([task, self.content_refresh()]),
+                    None => Task::none(),
                 }
-
-                self.content_refresh()
-            }
-            HomeMessage::ToggleSort => {
-                self.show_sorts = !self.show_sorts;
-                if !self.show_sorts {
-                    self.sorts_popover = false;
-                }
-                Task::none()
-            }
-            HomeMessage::ToggleFilter => {
-                self.show_filters = !self.show_filters;
-                Task::none()
-            }
-            HomeMessage::SortsPopover => {
-                if self.show_sorts {
-                    self.sorts_popover = !self.sorts_popover;
-                }
-
-                Task::none()
-            }
-            HomeMessage::Filter(fsg) => {
-                match fsg {
-                    FilterMessage::Mode => self.filters.mode.toggle(),
-                    FilterMessage::ProgressKind(kind) => {
-                        self.filters.progress.kind = kind;
-                    }
-                    FilterMessage::ProgressComp => {
-                        self.filters.progress.comp.toggle();
-                    }
-                    FilterMessage::RatingKind(kind) => {
-                        self.filters.rating.kind = kind;
-                    }
-                    FilterMessage::RatingComp => {
-                        self.filters.rating.comp.toggle();
-                    }
-                    FilterMessage::CommentsNum(number) => {
-                        let number = number.trim();
-                        if number.is_empty() {
-                            self.filters.comments = None;
-                            return self.content_refresh();
-                        }
-
-                        let Ok(number) = number.parse::<u32>() else {
-                            let msg = Message::error(format!("Invalid input: {number}"), true);
-                            return Task::done(msg);
-                        };
-
-                        match self.filters.comments.as_mut() {
-                            Some(comments) => {
-                                comments.number = number;
-                            }
-                            None => {
-                                self.filters.comments = Some(filter::Comments {
-                                    number,
-                                    comp: filter::Comp::default(),
-                                })
-                            }
-                        }
-                    }
-                    FilterMessage::CommentsComp => {
-                        if let Some(comments) = self.filters.comments.as_mut() {
-                            comments.comp.toggle();
-                        }
-                    }
-                    FilterMessage::DurationMinutes(minutes) => {
-                        let minutes = minutes.trim();
-
-                        if minutes.is_empty() {
-                            if let Some(duration) = self.filters.duration.as_mut() {
-                                duration.secs = (duration.secs / 3600) * 3600;
-                                if duration.secs == 0 {
-                                    self.filters.duration = None;
-                                }
-                            }
-
-                            return self.content_refresh();
-                        }
-
-                        let Ok(minutes) = minutes.parse::<u64>() else {
-                            let msg = Message::error(format!("Invalid input: {minutes}"), true);
-                            return Task::done(msg);
-                        };
-
-                        let secs = minutes * 60;
-
-                        match self.filters.duration.as_mut() {
-                            Some(duration) => {
-                                let hours = (duration.secs / 3600) * 3600;
-
-                                duration.secs = hours + secs;
-                            }
-                            None => {
-                                self.filters.duration = Some(filter::Duration {
-                                    secs,
-                                    comp: filter::Comp::default(),
-                                });
-                            }
-                        }
-                    }
-                    FilterMessage::DurationHours(hours) => {
-                        let hours = hours.trim();
-
-                        if hours.is_empty() {
-                            if let Some(duration) = self.filters.duration.as_mut() {
-                                duration.secs %= 3600;
-                                if duration.secs == 0 {
-                                    self.filters.duration = None;
-                                }
-                            }
-
-                            return self.content_refresh();
-                        }
-
-                        let Ok(hours) = hours.parse::<u64>() else {
-                            let msg = Message::error(format!("Invalid input: {hours}"), true);
-                            return Task::done(msg);
-                        };
-
-                        let secs = hours * 3600;
-
-                        match self.filters.duration.as_mut() {
-                            Some(duration) => {
-                                let minutes = duration.secs % 3600;
-                                duration.secs = secs + minutes;
-                            }
-                            None => {
-                                self.filters.duration = Some(filter::Duration {
-                                    secs,
-                                    comp: filter::Comp::default(),
-                                });
-                            }
-                        }
-                    }
-                    FilterMessage::DurationComp => {
-                        if let Some(duration) = self.filters.duration.as_mut() {
-                            duration.comp.toggle();
-                        }
-                    }
-                    FilterMessage::ReleaseYear(year) => {
-                        let year = year.trim();
-
-                        if year.is_empty() {
-                            self.filters.release = None;
-                            return self.content_refresh();
-                        }
-
-                        let Ok(year) = year.parse::<i32>().map(|value| value.max(0)) else {
-                            let msg = Message::error(format!("Invalid input: {year}"), true);
-                            return Task::done(msg);
-                        };
-
-                        match self.filters.release.as_mut() {
-                            Some(release) => release.year = year,
-                            None => {
-                                self.filters.release = Some(filter::Release {
-                                    year,
-                                    comp: filter::Comp::default(),
-                                })
-                            }
-                        }
-                    }
-                    FilterMessage::ReleaseComp => {
-                        if let Some(release) = self.filters.release.as_mut() {
-                            release.comp.toggle();
-                        }
-                    }
-                    FilterMessage::Clear => {
-                        self.filters.clear();
-                    }
-                }
-
-                self.content_refresh()
             }
             HomeMessage::NewCollection => {
                 let (config, name_input) = CollectionConfig::new();
@@ -3776,7 +3553,6 @@ impl Home {
 
                 Task::batch([focus, self.update_page_scroll()])
             }
-            HomeMessage::Random => Task::done(Message::Random),
             HomeMessage::RefreshContent => self.content_refresh(),
             HomeMessage::Play(item) => {
                 if self.modal.is_selection() {
@@ -4088,7 +3864,7 @@ impl Home {
     }
 
     pub fn layout(&mut self, layout: Layout) {
-        self.layout = layout;
+        self.toolbar.layout(layout);
     }
 
     pub fn recents_limit(&mut self, recent_limit: Option<i32>) {
@@ -4389,6 +4165,8 @@ impl Home {
             return self.empty_recents().boxed();
         }
 
+        let layout = self.toolbar.get_layout();
+
         let movies = if movies.is_empty() {
             None
         } else {
@@ -4396,7 +4174,7 @@ impl Home {
 
             let movies = movies.iter();
 
-            let movies = match self.layout {
+            let movies = match layout {
                 Layout::Grid => {
                     let content = movies.map(|thumbnail| {
                         thumbnail.card(
@@ -4456,7 +4234,7 @@ impl Home {
 
             let shows = shows.iter();
 
-            let shows: Element<'_, HomeMessage> = match self.layout {
+            let shows: Element<'_, HomeMessage> = match layout {
                 Layout::Grid => {
                     let shows = shows.map(|show| {
                         show.card(
@@ -4509,7 +4287,7 @@ impl Home {
             Some(content)
         };
 
-        let content = if matches!(self.layout, Layout::Grid) {
+        let content = if matches!(layout, Layout::Grid) {
             scrollable(
                 column!(movies, space::vertical(), shows)
                     .height(Length::Fill)
@@ -4550,450 +4328,26 @@ impl Home {
         navigation
     }
 
-    fn filters_view(&self) -> impl Widget<HomeMessage> {
-        let size = H8;
-        let padding = Padding::new(3.0).horizontal(7.0);
-        let spacing = 3.0;
-        let picklist_font = medium_font();
-        let input_font = mono_font();
-
-        let vertical_rule = || container(rule::vertical(2.0)).height(20.0);
-        let comp = |icon: char, msg: FilterMessage| {
-            icons::sized_button(icon, size * RATIO)
-                .padding(5)
-                .style(theme::button::text_primary_2)
-                .on_press(HomeMessage::Filter(msg))
-        };
-
-        let progress = {
-            let text = sized_medium("Progress", H8);
-            let progress = pick_list(
-                Some(self.filters.progress.kind),
-                filter::ProgressKind::ALL,
-                ToString::to_string,
-            )
-            .padding(padding)
-            .on_select(|selected| HomeMessage::Filter(FilterMessage::ProgressKind(selected)))
-            .width(60.0)
-            .handle(picklist_handle(size))
-            .font(picklist_font)
-            .text_size(size);
-
-            let comp = comp(
-                comp_icon(self.filters.progress.comp),
-                FilterMessage::ProgressComp,
-            );
-
-            row!(text, comp, progress)
-                .spacing(spacing)
-                .align_y(Vertical::Center)
-        };
-
-        let rating = {
-            let text = sized_medium("Rating", H8);
-            let rating = pick_list(
-                Some(self.filters.rating.kind),
-                filter::RatingKind::ALL,
-                ToString::to_string,
-            )
-            .padding(padding)
-            .font(picklist_font)
-            .on_select(|selected| HomeMessage::Filter(FilterMessage::RatingKind(selected)))
-            .width(52.0)
-            .handle(picklist_handle(size))
-            .text_size(size);
-
-            let comp = comp(
-                comp_icon(self.filters.rating.comp),
-                FilterMessage::RatingComp,
-            );
-
-            row!(text, comp, rating)
-                .spacing(spacing)
-                .align_y(Vertical::Center)
-        };
-
-        let comments = {
-            let text = sized_medium("Comments", H8);
-            let icon = self
-                .filters
-                .comments
-                .map(|comments| comp_icon(comments.comp))
-                .unwrap_or(comp_icon(filter::Comp::default()));
-            let comp = comp(icon, FilterMessage::CommentsComp);
-
-            let content = self
-                .filters
-                .comments
-                .map(|comments| comments.number.to_string())
-                .unwrap_or_default();
-            let input = text_input("", content)
-                .width(44.0)
-                .align_x(Horizontal::Right)
-                .size(size)
-                .font(input_font)
-                .padding(padding)
-                .on_input(|input| HomeMessage::Filter(FilterMessage::CommentsNum(input)));
-
-            row!(text, comp, input)
-                .spacing(spacing)
-                .align_y(Vertical::Center)
-        };
-
-        let release = {
-            let text = sized_medium("Release", H8);
-            let icon = self
-                .filters
-                .release
-                .map(|release| comp_icon(release.comp))
-                .unwrap_or(comp_icon(filter::Comp::default()));
-            let comp = comp(icon, FilterMessage::ReleaseComp);
-
-            let content = self
-                .filters
-                .release
-                .map(|release| release.year.to_string())
-                .unwrap_or_default();
-            let input = text_input("", content)
-                .width(48.0)
-                .align_x(Horizontal::Right)
-                .font(input_font)
-                .size(size)
-                .padding(padding)
-                .on_input(|input| HomeMessage::Filter(FilterMessage::ReleaseYear(input)));
-
-            row!(text, comp, input)
-                .spacing(spacing)
-                .align_y(Vertical::Center)
-        };
-
-        let duration = {
-            let hr = sized_regular("hrs", size);
-            let min = sized_regular("mins", size);
-            let text = sized_medium("Duration", H8);
-            let icon = self
-                .filters
-                .duration
-                .map(|duration| comp_icon(duration.comp))
-                .unwrap_or(comp_icon(filter::Comp::default()));
-            let comp = comp(icon, FilterMessage::DurationComp);
-
-            let hours = self
-                .filters
-                .duration
-                .map(|duration| format!("{}", duration.secs / 3600))
-                .unwrap_or_default();
-            let hours = text_input("", hours)
-                .width(32.0)
-                .size(size)
-                .align_x(Horizontal::Right)
-                .font(input_font)
-                .padding(padding)
-                .on_input(|input| HomeMessage::Filter(FilterMessage::DurationHours(input)));
-
-            let minutes = self
-                .filters
-                .duration
-                .map(|duration| format!("{}", (duration.secs % 3600) / 60))
-                .unwrap_or_default();
-            let minutes = text_input("", minutes)
-                .width(32.0)
-                .align_x(Horizontal::Right)
-                .size(size)
-                .font(input_font)
-                .padding(padding)
-                .on_input(|input| HomeMessage::Filter(FilterMessage::DurationMinutes(input)));
-
-            let duration = row!(hours, hr, minutes, min)
-                .spacing(4.0)
-                .align_y(Vertical::Center);
-
-            row!(text, comp, duration)
-                .spacing(spacing)
-                .align_y(Vertical::Center)
-        };
-
-        let mode = {
-            let mode = sized_medium(self.filters.mode.to_string(), H8);
-
-            let button = button(mode)
-                .style(theme::button::text_primary_2)
-                .padding(padding)
-                .on_press(HomeMessage::Filter(FilterMessage::Mode));
-
-            tooltip(button, "Filter combination mode")
-        };
-
-        let clear = button(sized_medium("Clear", H8))
-            .padding(padding)
-            .style(theme::button::text_primary_2)
-            .on_press(HomeMessage::Filter(FilterMessage::Clear));
-
-        let content = row!(
-            progress,
-            vertical_rule(),
-            rating,
-            vertical_rule(),
-            comments,
-            vertical_rule(),
-            release,
-            vertical_rule(),
-            duration,
-            vertical_rule(),
-            mode,
-            vertical_rule(),
-            clear,
-        )
-        .spacing(8.0)
-        .align_y(Vertical::Center)
-        .wrap();
-
-        content
-    }
-
-    #[allow(clippy::const_is_empty)]
-    fn sort_view(&self) -> impl Widget<HomeMessage> {
-        let size = H8;
-        let vertical_rule = || container(rule::vertical(2.0)).height(20.0);
-        let view_sort = |sort: SortKind, position: Option<(usize, bool)>| {
-            let enable = position.is_none();
-            let msg = if enable {
-                HomeMessage::Sort(SortMessage::AddSort(sort))
-            } else {
-                HomeMessage::Sort(SortMessage::RemoveSort(sort))
-            };
-
-            let content = match position {
-                Some((order, asc)) => {
-                    let label = format!("{sort} {}", order + 1);
-                    let content = sized_medium(label, H8);
-
-                    let unicode = if asc { UPS } else { DOWNS };
-                    let icon = icon(unicode).size(12.0);
-
-                    let icon = button(icon)
-                        .padding(0)
-                        .on_press(HomeMessage::Sort(SortMessage::ReverseSort(sort)))
-                        .style(theme::button::text_primary);
-
-                    let content = row!(content, icon)
-                        .spacing(2.0)
-                        .align_y(Vertical::Center)
-                        .boxed();
-
-                    button(content)
-                }
-                None => {
-                    let label = format!("{sort}");
-                    let content = sized_regular(label, size).boxed();
-
-                    button(content)
-                }
-            }
-            .on_press(msg)
-            .style(move |theme, status| {
-                let default = if enable {
-                    theme::button::background(theme, status)
-                } else if SortKind::HIDDEN.is_empty() {
-                    theme::button::neutral(theme, status)
-                } else {
-                    theme::button::subtle_primary(theme, status)
-                };
-                let border = default.border.width(2.0);
-
-                button::Style { border, ..default }
-            });
-
-            content
-        };
-
-        let clear = button(h8("Clear"))
-            .padding([2, 5])
-            .style(theme::button::text_primary_2)
-            .on_press(HomeMessage::Sort(SortMessage::Clear));
-
-        let reverse = button(h8("Reverse"))
-            .padding([2, 5])
-            .style(theme::button::text_primary_2)
-            .on_press(HomeMessage::Sort(SortMessage::ToggleReverse));
-
-        let base = button(icon(ELLIPSIS_HOR).size(size))
-            .on_press(HomeMessage::SortsPopover)
-            .style(theme::button::text);
-
-        let more = if SortKind::HIDDEN.is_empty() {
-            empty()
-        } else {
-            popover(
-                base,
-                self.sorts_popover.then(|| {
-                    container(
-                        column(SortKind::HIDDEN.iter().map(|sort| {
-                            let position = self.sort.position(*sort);
-
-                            view_sort(*sort, position)
-                        }))
-                        .spacing(8),
-                    )
-                    .style(theme::container::nb)
-                    .padding([3, 6])
-                }),
-            )
-            .on_close(HomeMessage::SortsPopover)
-            .boxed()
-        };
-
-        row!(
-            h8("Sort by: "),
-            row(SortKind::VISIBLE.iter().map(|sort| {
-                let order = self.sort.position(*sort);
-                view_sort(*sort, order)
-            }))
-            .spacing(5.0),
-            if !SortKind::HIDDEN.is_empty() {
-                vertical_rule().boxed()
-            } else {
-                empty()
-            },
-            if !SortKind::HIDDEN.is_empty() {
-                more
-            } else {
-                empty()
-            },
-            vertical_rule(),
-            reverse,
-            clear,
-        )
-        .align_y(Vertical::Center)
-        .spacing(8.0)
-    }
-
-    fn toolbar(&self) -> impl Widget<HomeMessage> {
-        let size = P;
-
-        let filter = {
-            let icon = if self.show_filters {
-                icons::CHEV_UP
-            } else {
-                icons::CHEV_DOWN
-            };
-            let icon = icons::icon(icon).size(size).line_height(0.5);
-            let text = icons::icon(icons::FILTER).size(size);
-
-            let content = row!(text, icon).spacing(2.0).align_y(Vertical::Center);
-
-            tooltip(
-                button(content)
-                    .style(if self.filters.is_any() {
-                        theme::button::background
-                    } else {
-                        theme::button::text_primary
-                    })
-                    .on_press(HomeMessage::ToggleFilter)
-                    .padding([5, 5]),
-                "Filter",
-            )
-        };
-
-        let sort = {
-            let icon = if self.show_sorts {
-                icons::CHEV_UP
-            } else {
-                icons::CHEV_DOWN
-            };
-            let icon = icons::icon(icon).size(size).line_height(0.5);
-            let text = icons::icon(icons::SORT).size(size);
-
-            let content = row!(text, icon).spacing(2.0).align_y(Vertical::Center);
-
-            tooltip(
-                button(content)
-                    .style(if self.sort.is_empty() {
-                        theme::button::background
-                    } else {
-                        theme::button::text_primary
-                    })
-                    .on_press(HomeMessage::ToggleSort)
-                    .padding([5, 5]),
-                "Sort",
-            )
-        };
-
-        let curr_filters = if !self.show_filters {
-            empty()
-        } else {
-            self.filters_view().boxed()
-        };
-
-        let curr_sorts = if !self.show_sorts {
-            empty()
-        } else {
-            self.sort_view().boxed()
-        };
-
-        let left = row!(filter, sort).align_y(Vertical::Center).spacing(10.0);
-
-        let right = row!(
-            tooltip(
-                icons::sized_button(icons::RAND, size).on_press(HomeMessage::Random),
-                "Random media",
-            ),
-            tooltip(
-                icons::sized_button(self.layout.icon(), size).on_press(HomeMessage::ToggleLayout),
-                self.layout.to_string(),
-            ),
-        )
-        .align_y(Vertical::Center)
-        .spacing(5.0);
-
-        let tools = row!(left, space::horizontal(), right).width(Length::Fill);
-
-        let sorts_rule = self.show_sorts.then(|| rule::horizontal(0.75));
-
-        let filters_rule = self.show_filters.then(|| rule::horizontal(0.75));
-
-        let tools = column!(tools, sorts_rule, curr_sorts, filters_rule, curr_filters)
-            .width(Length::Fill)
-            .spacing(2.0)
-            .padding([2, 5]);
-
-        let tools = column!(tools, rule::horizontal(1.0));
-
-        let content = container(tools).width(Length::Fill);
-
-        content
-    }
-
     fn content_area(&self, now: Instant) -> impl Widget<HomeMessage> {
-        let (items, item_name) = match &self.state {
-            State::Recent { shows, movies } => (shows.len() + movies.len(), None),
+        let (title, items, item_name) = match &self.state {
+            State::Recent { shows, movies } => (Some("Recents"), shows.len() + movies.len(), None),
             State::Shows(shows) => {
                 let shows = shows.len();
                 let name = if shows > 1 { "shows" } else { "show" };
 
-                (shows, Some(name))
+                (Some("Shows"), shows, Some(name))
             }
             State::Movies(movies) => {
                 let movies = movies.len();
                 let name = if movies > 1 { "movies" } else { "movie" };
 
-                (movies, Some(name))
+                (Some("Movies"), movies, Some(name))
             }
-            State::Show { seasons, .. } => {
-                let seasons = seasons.len();
-                let items = if seasons > 1 { "seasons" } else { "season" };
-
-                (0, Some(items))
-            }
-            State::Movie { .. } => (0, Some("movie")),
-            State::Season { episodes, .. } => {
-                let episodes = episodes.len();
-                let items = if episodes > 1 { "episodes" } else { "episode" };
-
-                (0, Some(items))
-            }
-            State::Episode { .. } => (0, Some("episode")),
-            State::Loading => (0, None),
+            State::Show { .. } => (None, 0, None),
+            State::Movie { .. } => (None, 0, None),
+            State::Season { .. } => (None, 0, None),
+            State::Episode { .. } => (None, 0, None),
+            State::Loading => (None, 0, None),
             State::Collections(collections) => {
                 let collections = collections.len();
                 let name = if collections > 1 {
@@ -5002,13 +4356,13 @@ impl Home {
                     "collection"
                 };
 
-                (collections, Some(name))
+                (Some("Collections"), collections, Some(name))
             }
             State::Wishlist(wishlist) => {
                 let wishes = wishlist.len();
                 let name = if wishes > 1 { "wishes" } else { "wish" };
 
-                (wishes, Some(name))
+                (Some("Wishlist"), wishes, Some(name))
             }
             State::Collection {
                 itriggers: _itriggers,
@@ -5017,8 +4371,10 @@ impl Home {
                 shows,
                 seasons,
                 episodes,
+                collection,
                 ..
             } => (
+                Some(collection.collection.name.as_str()),
                 movies.len() + shows.len() + seasons.len() + episodes.len(),
                 None,
             ),
@@ -5030,7 +4386,7 @@ impl Home {
                     if items > 1 { "shows" } else { "show" }
                 };
 
-                (items, Some(name))
+                (Some(dir.name.as_str()), items, Some(name))
             }
         };
 
@@ -5048,11 +4404,30 @@ impl Home {
         let search =
             sized_button(icons::SEARCH, H5).on_press(HomeMessage::OpenView(ViewMessage::Search));
 
-        let top = row!(self.navigation(), space::horizontal(), search,)
-            .spacing(5.0)
-            .padding(Padding::ZERO.right(5))
-            .align_y(Vertical::Center)
-            .width(Length::Fill);
+        let title = title.map(|title| {
+            container(sized_bold(title, H5).ellipsis(text::Ellipsis::End))
+                .center_x(Length::FillPortion(7))
+                .center_y(40)
+        });
+
+        let top = match title {
+            Some(title) => {
+                row!(
+                    self.navigation(),
+                    space::horizontal(),
+                    title,
+                    space::horizontal(),
+                    search
+                )
+            }
+            None => {
+                row!(self.navigation(), space::horizontal(), search)
+            }
+        }
+        .spacing(5.0)
+        .padding(Padding::ZERO.right(5))
+        .align_y(Vertical::Center)
+        .width(Length::Fill);
 
         let content_area = container(self.content(now))
             .height(Length::Fill)
@@ -5114,7 +4489,7 @@ impl Home {
 
             container(column!(
                 top,
-                show_tools.then(|| self.toolbar()),
+                show_tools.then(|| self.toolbar.view().map(HomeMessage::Toolbar)),
                 content_area,
             ))
             .clip(true)
@@ -5145,6 +4520,7 @@ impl Home {
     }
 
     pub fn content(&self, now: Instant) -> impl Widget<HomeMessage> {
+        let layout = self.toolbar.get_layout();
         match (&self.state, self.current_page()) {
             (State::Loading, _) => {
                 center(throbber::circular().radius(60.0).bar_height(5.0)).boxed()
@@ -5153,11 +4529,11 @@ impl Home {
                 self.recents(now, movies, shows).boxed()
             }
             (State::Shows(shows), Some(Page::Shows(page))) => page
-                .view(now, self.layout, shows.iter())
+                .view(now, layout, shows.iter())
                 .map(HomeMessage::Shows)
                 .boxed(),
             (State::Movies(movies), Some(Page::Movies(page))) => page
-                .view(now, self.layout, movies.iter())
+                .view(now, layout, movies.iter())
                 .map(HomeMessage::Movies)
                 .boxed(),
             (State::Collections(collections), Some(Page::Collections(page))) => page
@@ -5232,7 +4608,7 @@ impl Home {
                 },
                 Some(Page::Season { page, .. }),
             ) => page
-                .view(now, self.layout, season, episodes.iter(), memberships)
+                .view(now, layout, season, episodes.iter(), memberships)
                 .map(HomeMessage::SeasonPage)
                 .boxed(),
             (
@@ -5244,7 +4620,7 @@ impl Home {
                 },
                 Some(Page::Show { page, .. }),
             ) => page
-                .view(now, self.layout, show, seasons.iter(), memberships)
+                .view(now, layout, show, seasons.iter(), memberships)
                 .map(HomeMessage::ShowPage)
                 .boxed(),
             (
@@ -5263,7 +4639,7 @@ impl Home {
             ) => page
                 .view(
                     now,
-                    self.layout,
+                    layout,
                     collection,
                     movies.iter().peekable(),
                     shows.iter().peekable(),
@@ -5275,7 +4651,7 @@ impl Home {
             (State::Directory { dir, shows, movies }, Some(Page::Directory { dir: page, .. })) => {
                 page.view(
                     now,
-                    self.layout,
+                    layout,
                     dir,
                     movies.iter().peekable(),
                     shows.iter().peekable(),
@@ -5554,7 +4930,16 @@ impl Home {
                     None
                 };
 
-                (task, fetch_kind(new, self.filters, self.sort, limit, None))
+                (
+                    task,
+                    fetch_kind(
+                        new,
+                        self.toolbar.get_filters(),
+                        self.toolbar.get_sort(),
+                        limit,
+                        None,
+                    ),
+                )
             }
             None => {
                 unreachable!("current page is always non-empty");
@@ -5595,7 +4980,16 @@ impl Home {
                     None
                 };
 
-                (task, fetch_kind(new, self.filters, self.sort, limit, None))
+                (
+                    task,
+                    fetch_kind(
+                        new,
+                        self.toolbar.get_filters(),
+                        self.toolbar.get_sort(),
+                        limit,
+                        None,
+                    ),
+                )
             }
             None => {
                 unreachable!("current page is always non-empty");
@@ -5625,7 +5019,13 @@ impl Home {
 
         self.state = State::Loading;
 
-        let msg = fetch_kind_aux(id, self.filters, self.sort, limit, None);
+        let msg = fetch_kind_aux(
+            id,
+            self.toolbar.get_filters(),
+            self.toolbar.get_sort(),
+            limit,
+            None,
+        );
 
         Task::done(msg)
     }
@@ -5633,8 +5033,8 @@ impl Home {
     pub fn refresh(&mut self) -> Task<Message> {
         let rsg = Message::Fetch {
             id: FetchId::CollectionsSimple,
-            filters: self.filters,
-            sort: self.sort,
+            filters: self.toolbar.get_filters(),
+            sort: self.toolbar.get_sort(),
             limit: None,
             offset: None,
         };
@@ -5642,8 +5042,8 @@ impl Home {
 
         let dsg = Message::Fetch {
             id: FetchId::Directories,
-            filters: self.filters,
-            sort: self.sort,
+            filters: self.toolbar.get_filters(),
+            sort: self.toolbar.get_sort(),
             limit: None,
             offset: None,
         }
@@ -5653,13 +5053,9 @@ impl Home {
     }
 
     fn layout_toggle(&mut self) -> Task<Message> {
-        self.layout = match self.layout {
-            Layout::Grid => Layout::List,
-            Layout::List => Layout::Compact,
-            Layout::Compact => Layout::Grid,
-        };
-
-        Task::done(Message::Layout(self.layout))
+        self.toolbar
+            .update(toolbar::Message::ToggleLayout)
+            .unwrap_or_default()
     }
 
     fn close_modal(&mut self) -> Task<Message> {
@@ -5704,7 +5100,14 @@ impl Home {
         } else {
             None
         };
-        let msg = fetch_kind(kind, self.filters, self.sort, limit, None).tasked();
+        let msg = fetch_kind(
+            kind,
+            self.toolbar.get_filters(),
+            self.toolbar.get_sort(),
+            limit,
+            None,
+        )
+        .tasked();
 
         if let Some(page) = self.pages.get_mut(&kind) {
             let scroll = page.update_scroll().discard();
@@ -6423,15 +5826,24 @@ fn fetch_kind_aux(
     limit: Option<i32>,
     offset: Option<i32>,
 ) -> Message {
+    let filters = if matches!(id, FetchId::Recents | FetchId::Show(_) | FetchId::Season(_)) {
+        Filter::none()
+    } else {
+        filters
+    };
+
+    let sort = if matches!(id, FetchId::Recents) {
+        Sort::recents()
+    } else if matches!(id, FetchId::Show(_) | FetchId::Season(_)) {
+        Sort::name()
+    } else {
+        sort
+    };
+
     Message::Fetch {
         id,
         filters,
-        // sort,
-        sort: if matches!(id, FetchId::Recents) {
-            Sort::recents()
-        } else {
-            sort
-        },
+        sort,
         limit,
         offset,
     }
@@ -6444,16 +5856,6 @@ fn sort_collections(collections: &mut [SimpleCollection]) {
             y.name.to_lowercase(),
         ))
     });
-}
-
-fn comp_icon(comp: filter::Comp) -> char {
-    use filter::Comp;
-
-    match comp {
-        Comp::Equal => EQUALS,
-        Comp::Greater => CHEV_LEFT,
-        Comp::Less => CHEV_RIGHT,
-    }
 }
 
 async fn pick_image() -> Option<PathBuf> {

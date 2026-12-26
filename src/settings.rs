@@ -846,7 +846,7 @@ fn draw_capture_key<'a>(
         (column!(label, lst).spacing(4.0), set)
     };
 
-    let set = set_action && keypress.is_some();
+    let set = set_action && keypress.as_ref().map(|key| !key.is_modifier()).unwrap_or_default();
 
     let content = column!(header, key, action).spacing(24);
 
