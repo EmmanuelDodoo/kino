@@ -2237,6 +2237,8 @@ impl Home {
                     return Task::none();
                 };
 
+                self.command = false;
+
                 let msg = Message::Wish(WishMessage::Delete(*id)).tasked();
 
                 Task::batch([msg, self.close_view(true, now)])

@@ -186,9 +186,9 @@ pub fn draw_delete_confirm<'a>(
     name: &'a str,
     message: HomeMessage,
 ) -> impl Widget<HomeMessage> + 'a {
-    let title = h6("Confirm Deletion");
+    let title = h6("Remove from library?");
 
-    let body = sized_medium(format!("Are you sure you want to delete \"{name}\""), P);
+    let body = sized_medium(format!("Are you sure you want to remove \"{name}\"?"), P);
 
     let delete = button(medium("Delete"))
         .on_press(message)
@@ -196,15 +196,15 @@ pub fn draw_delete_confirm<'a>(
 
     let cancel = button(medium("Cancel"))
         .on_press(HomeMessage::CloseModal)
-        .style(theme::button::primary);
+        .style(theme::button::subtle_2);
 
     let actions = dialog_buttons(delete, cancel);
 
     let content = column!(title, body, actions)
-        .spacing(40)
+        .spacing(16)
         .align_x(Horizontal::Center);
 
-    modal_container(content).width(Length::Fit.max(500))
+    modal_container(content).padding([12, 16]).width(Length::Fit.max(450))
 }
 
 pub fn draw_collection_triggers<'a>(

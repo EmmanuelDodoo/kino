@@ -229,9 +229,9 @@ impl Collections {
                 .id(self.scroll.id.clone())
                 .on_scroll(CollectionsMessage::Scroll),
         )
-        .padding(iced::padding::horizontal(10).top(5).bottom(16));
+        .padding(iced::padding::horizontal(8).top(5).bottom(16));
 
-        column!(top, content).spacing(8)
+        column!(top, content).spacing(6)
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {

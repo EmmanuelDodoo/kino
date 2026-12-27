@@ -98,7 +98,7 @@ impl Wishlist {
             .map(|option| {
                 let selected = self.filter.as_ref() == option;
                 let content = sized_medium(
-                    option.map(SelectionKind::to_str).unwrap_or("Add"),
+                    option.map(SelectionKind::to_str).unwrap_or("All"),
                     TEXT_SIZE,
                 );
 
@@ -184,22 +184,25 @@ impl Wishlist {
         }
 
         let content = column!(
-            self.grid("Got it", pending, now),
-            self.grid("Wanted", done, now),
+            self.grid("Wanted", pending, now),
+            self.grid("Got it", done, now),
         )
         .padding(iced::padding::right(16))
         .spacing(16);
 
-        let content = scrollable(content)
-            .auto_scroll(true)
+        let content = container(
+            scrollable(
+                container(content).padding(iced::padding::horizontal(6).left(16).top(5).bottom(16)),
+            )
             .height(Length::Fill)
             .id(self.scroll.id.clone())
-            .on_scroll(WishlistMessage::Scroll);
+            .on_scroll(WishlistMessage::Scroll),
+        );
 
         let content = column!(self.toolbar(), content)
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding([4, 6]);
+            .padding(iced::padding::right(6));
 
         content
     }
@@ -298,11 +301,7 @@ impl WishThumbnail {
     }
 
     fn card(&self, now: Instant) -> impl Widget<WishlistMessage> {
-        let background_inter = if self.item.completed {
-            1.0
-        } else {
-            self.background.interpolate(0.0, 1.0, now)
-        };
+        let background_inter = self.background.interpolate(0.0, 1.0, now);
 
         let card = Card {
             sample_color: self.sample_color,
@@ -313,7 +312,7 @@ impl WishThumbnail {
             title: card_title(&self.item.name, self.hovered),
             details: Some(self.card_details()),
             overlay: Some(self.card_overlay()),
-            float_anim: (!self.item.completed).then_some(&self.float),
+            float_anim: Some(&self.float),
         };
 
         card.view(
@@ -568,6 +567,7 @@ fn tags_row<'a, Message: 'a>(tags: &'a [String]) -> Element<'a, Message> {
 
     let tags = tags
         .into_iter()
+        .take(3)
         .map(|tag| {
             let tag = h8(tag)
                 .style(|theme: &Theme| text::Style {

@@ -137,9 +137,11 @@ impl TvShows {
         layout: Layout,
         shows: impl Iterator<Item = &'a ShowItem>,
     ) -> impl Widget<TvShowsMessage> + 'a {
-        match layout {
+        container(match layout {
             Layout::Grid => self.grid(now, shows).boxed(),
             Layout::Compact => self.compact(now, shows).boxed(),
-        }
+        })
+        .padding(iced::padding::right(6))
+
     }
 }

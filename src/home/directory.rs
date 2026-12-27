@@ -4,7 +4,7 @@ use crate::utils::{Scroll, scroll_to, scrollable};
 use iced::{
     Length, Padding, Task,
     time::Instant,
-    widget::{Column, column, grid},
+    widget::{Column, column, container, grid},
 };
 
 use registry::models::{Directory, DirectoryId, ItemId};
@@ -117,7 +117,9 @@ impl DirectoryPage {
             Layout::Compact => self.compact(now, movies, shows).boxed(),
         };
 
-        let content = column!(content).spacing(10).width(Length::Fill);
+        let content = container(content)
+            .width(Length::Fill)
+            .padding(iced::padding::right(6));
 
         content
     }

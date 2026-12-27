@@ -130,10 +130,12 @@ impl Movies {
         layout: Layout,
         movies: impl Iterator<Item = &'a MovieItem>,
     ) -> Element<'a, MoviesMessage> {
-        match layout {
+        container(match layout {
             Layout::Grid => self.grid(now, movies),
             Layout::Compact => self.compact(now, movies),
-        }
+        })
+        .padding(iced::padding::right(6))
+        .boxed()
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {

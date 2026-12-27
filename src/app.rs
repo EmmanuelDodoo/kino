@@ -2745,6 +2745,7 @@ impl App {
                 close_font: icons::FONT,
             },
         )
+        .timeout(5)
     }
 
     pub fn theme_ref(&self) -> &Theme {

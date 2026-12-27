@@ -201,7 +201,9 @@ impl CollectionPage {
         }
         .map(move |message| CollectionMessage { id, message });
 
-        let content = column!(self.top(collection, now), content).spacing(10);
+        let content = column!(self.top(collection, now), content)
+            .spacing(10)
+            .padding(iced::padding::right(6));
 
         content
     }
