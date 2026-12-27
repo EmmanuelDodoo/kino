@@ -50,6 +50,7 @@ pub const VIDEO_EXT: &[&str] = &[
     "mp4", 
     "mkv",
     "mov",
+    "avi",
     "webm",
     "m4v",
     "mpeg",
@@ -1380,7 +1381,7 @@ fn pick_subtitle(db: &Database, id: impl Into<VideoId>, preferred: Option<&str>)
     let res = match preferred {
         Some(lang) => db
             .query_row(
-                "SELECT id FROM subtitle WHERE video=:video AND (path NOT NULL OR lang=:lang)",
+                "SELECT id FROM subtitle WHERE video=:video AND (path NOT NULL OR lang=:lang) ORDER BY CASE WHEN lang=:lang THEN 0 ELSE 1 END LIMIT 1",
                 &[
                     (
                         ":lang",

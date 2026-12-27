@@ -1,6 +1,8 @@
+pub mod bipolar_slider;
 pub mod branch;
 pub mod expandable;
 pub mod font_selection;
+pub mod keyboard;
 pub mod marquee;
 pub mod modal;
 pub mod pagination;
@@ -8,10 +10,14 @@ pub mod slider;
 pub mod throbber;
 pub mod toast;
 pub mod toggler;
+pub mod chip;
 
+pub use chip::*;
+pub use bipolar_slider::bipolar_slider;
 pub use branch::*;
 pub use expandable::*;
 pub use font_selection::*;
+pub use keyboard::*;
 pub use marquee::marquee;
 pub use modal::modal;
 pub use pagination::{Page, Pagination, pagination};

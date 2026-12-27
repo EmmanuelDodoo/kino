@@ -1,8 +1,8 @@
 use super::*;
 use crate::theme::{self, Theme};
 use crate::utils::{
-    cancel_btn, empty, icons, icons::*, modal_container, path_container, picklist_handle, save_btn,
-    toggler, tooltip, trim_path, typo::*,
+    dialog_actions, dialog_buttons, empty, icons, icons::*, modal_container, path_container,
+    picklist_handle, scrollable, toggler, tooltip, trim_path, typo::*,
 };
 use crate::{Element, Widget};
 use registry::models::collection::{
@@ -16,8 +16,8 @@ use iced::{
     alignment::{Horizontal, Vertical},
     time::Instant,
     widget::{
-        button, center, checkbox, column, container, grid, pick_list, radio, row, rule, scrollable,
-        space, table, text, text_editor, text_input,
+        button, center, checkbox, column, container, grid, pick_list, radio, row, rule, space,
+        table, text, text_editor, text_input,
     },
 };
 use widgets::expandable;
@@ -25,8 +25,8 @@ use widgets::expandable;
 const PADDING_5: Padding = Padding::new(5.0);
 
 pub fn draw_config(config: &CollectionConfig) -> impl Widget<HomeMessage> {
-    let width = 550;
-    let height = 550;
+    let width = 500;
+    let spacing = 4;
     let padding = Padding::from([6, 6]);
 
     let icon_height = 40.0;
@@ -44,9 +44,9 @@ pub fn draw_config(config: &CollectionConfig) -> impl Widget<HomeMessage> {
                 .on_press(HomeMessage::CollectionConfig(message))
                 .style(move |theme, status| {
                     if selected {
-                        theme::button::weak_primary(theme, status)
+                        theme::button::text_primary_2(theme, status)
                     } else {
-                        theme::button::subtle(theme, status)
+                        theme::button::subtle_2(theme, status)
                     }
                 }),
             label,
@@ -54,7 +54,7 @@ pub fn draw_config(config: &CollectionConfig) -> impl Widget<HomeMessage> {
     }
 
     let name = {
-        let label = bold("Name");
+        let label = sized_medium("Name", P);
 
         let value = config.name.as_str();
         let input_style = theme::text_input::required(config.empty_name);
@@ -68,73 +68,66 @@ pub fn draw_config(config: &CollectionConfig) -> impl Widget<HomeMessage> {
             .style(input_style)
             .width(Length::Fill);
 
-        column!(label, input).spacing(2)
+        column!(label, input).spacing(spacing)
     };
 
     let description = {
-        let label = bold("Description");
+        let label = {
+            let label = medium("Description");
+            let extra = sized_medium("Optional", H7).style(theme::text::bw);
+
+            row!(label, space::horizontal(), extra).align_y(Vertical::Center)
+        };
 
         let content = &config.description;
         let editor = text_editor(content)
             .on_action(move |action| {
                 HomeMessage::CollectionConfig(ConfigMessage::Description(action))
             })
+            .placeholder("Shown under the title on the collection page")
             .font(regular_font())
             .padding(padding)
             .style(theme::text_editor::default)
-            .height(height as f32 * 0.2);
+            .height(Length::Fit.min(80).max(160));
 
-        column!(label, editor).spacing(2)
+        column!(label, editor).spacing(spacing)
     };
 
     let view = {
         let selected = config.view;
 
-        let label = bold("Visibility");
+        let label = sized_medium("Visibility", P);
 
-        let views = [
-            CollectionView::Pinned,
-            CollectionView::Shown,
-            CollectionView::Hidden,
-        ]
-        .into_iter()
-        .map(|view| {
-            let unicode = view_unicode(view);
+        let views = row(CollectionView::VARIANTS.into_iter().map(|view| {
+            let label = view.to_string();
 
-            let content = center(icon(unicode).size(P));
-            let label = match view {
-                CollectionView::Shown => "Shown",
-                CollectionView::Pinned => "Pinned",
-                CollectionView::Hidden => "Hidden",
-            };
+            let content = row!(icon(view_unicode(*view)).size(P), sized_medium(label, H7))
+                .spacing(6)
+                .align_y(Vertical::Center);
 
-            icon_btn(content, view == selected, ConfigMessage::View(view), label)
-        });
+            button(content)
+                .padding([6, 12])
+                .on_press(HomeMessage::CollectionConfig(ConfigMessage::View(*view)))
+                .style(move |theme, status| {
+                    if *view == selected {
+                        theme::button::text_primary_2(theme, status)
+                    } else {
+                        theme::button::subtle_2(theme, status)
+                    }
+                })
+        }))
+        .spacing(10)
+        .align_y(Vertical::Center);
 
-        let views = grid(views)
-            .spacing(16)
-            .fluid(icon_width)
-            .height(grid::aspect_ratio(icon_width, icon_height));
-
-        let views = container(views)
-            .padding(padding)
-            .style(move |theme: &Theme| {
-                let color = theme.schema().secondary.weak.color;
-                let default = theme::container::transparent(theme);
-                let border = default.border.color(color).width(1.5);
-
-                container::Style { border, ..default }
-            });
-
-        column!(label, views).spacing(2)
+        column!(label, views).spacing(spacing)
     };
 
     let icons = {
         let selected = config.icon;
 
-        let label = bold("Icon");
+        let label = sized_medium("Icon", P);
 
-        let icons = Icon::all().into_iter().map(|value| {
+        let icons = icons::Icon::all().into_iter().map(|value| {
             let content = center(icon(value.unicode()).size(P));
 
             icon_btn(
@@ -153,163 +146,49 @@ pub fn draw_config(config: &CollectionConfig) -> impl Widget<HomeMessage> {
         let icons = container(icons)
             .padding(padding)
             .style(move |theme: &Theme| {
-                let color = theme.schema().secondary.weak.color;
+                let color = theme.schema().neutral.base.color;
                 let default = theme::container::transparent(theme);
-                let border = default.border.color(color).width(1.5);
+                let border = default.border.color(color).width(0.75);
 
                 container::Style { border, ..default }
             });
 
-        column!(label, icons).spacing(2)
+        column!(label, icons).spacing(spacing)
     };
 
     let actions = {
-        let save = save_btn().on_press(HomeMessage::CollectionConfig(ConfigMessage::Save));
-
-        let cancel = cancel_btn().on_press(HomeMessage::CloseModal);
-
-        column!(row!(save, cancel).spacing(80))
-            .align_x(Horizontal::Center)
-            .width(Length::Fill)
+        column!(dialog_actions(
+            (!config.empty_name).then_some(HomeMessage::CollectionConfig(ConfigMessage::Save)),
+            HomeMessage::CloseModal
+        ))
+        .align_x(Horizontal::Center)
+        .width(Length::Fill)
     };
 
-    let content = column!(name, description, view, icons, space::vertical(), actions).spacing(16);
+    let is_new = config.id.is_none();
+    let header = sized_bold(
+        if is_new {
+            "New collection"
+        } else {
+            "Edit collection"
+        },
+        H6,
+    );
 
-    modal_container(content).width(width).height(height)
-}
+    let content = column!(name, description, view, icons,).spacing(16);
 
-pub fn draw_search<'a>(
-    state: &'a SearchState,
-    collection: Option<CollectionId>,
-    theme: &Theme,
-    set_play: bool,
-) -> impl Widget<HomeMessage> + 'a {
-    let items = state
-        .items
-        .iter()
-        .map(|item| item.view(theme, collection, set_play).boxed());
+    let content = column!(header, content, actions).spacing(16);
 
-    let input = {
-        let filter = state.filter.map(|filter| {
-            let content = row!(medium(filter.to_str()), icon(CANCEL))
-                .align_y(Vertical::Center)
-                .spacing(4.0);
-
-            button(content)
-                .on_press(HomeMessage::SearchMessage(SearchMessage::ClearFilter))
-                .style(theme::button::text_primary)
-        });
-
-        let size = H6;
-
-        let input = text_input("Search Media", &state.search)
-            .id(state.text_input.clone())
-            .size(size)
-            .font(regular_font())
-            .on_input(|search| HomeMessage::SearchMessage(SearchMessage::Search(search)))
-            .on_submit(HomeMessage::SearchMessage(SearchMessage::Load));
-
-        row!(filter, input).spacing(10.0).align_y(Vertical::Center)
-    };
-
-    let content = column!(input).extend(items).spacing(16.0);
-
-    modal_container(content)
-        .padding([8, 8])
-        .width(Length::Fit.max(550))
-        .height(Length::Shrink)
-}
-
-pub fn draw_collection_add<'a>(
-    state: &'a CollectionAddState,
-    collections: impl Iterator<Item = &'a SimpleCollection>,
-    is_empty: bool,
-) -> impl Widget<HomeMessage> + 'a {
-    let title = h6("Collections");
-
-    fn btn(collection: &SimpleCollection, selected: bool) -> impl Widget<HomeMessage> {
-        let size = P;
-        let unicode = Icon::new(collection.icon).unicode();
-        let icon = icons::icon(unicode).size(size);
-        let text = container(regular(&collection.name))
-            .height(Length::Fit.max(48.0))
-            .width(Length::Fit.max(275));
-        let check = checkbox(selected).on_toggle(|value| {
-            HomeMessage::CollectionAdd(CollectionAddMessage::Toggle(!value, collection.id))
-        });
-
-        button(
-            row!(icon, text, space::horizontal(), check)
-                .align_y(Vertical::Center)
-                .width(Length::Fill)
-                .spacing(8.0),
-        )
-        .padding([8, 12])
-        .on_press(HomeMessage::CollectionAdd(CollectionAddMessage::Toggle(
-            selected,
-            collection.id,
-        )))
-        .style(move |theme, status| {
-            if selected {
-                theme::button::subtle_2(theme, status)
-            } else {
-                theme::button::text(theme, status)
-            }
-        })
-    }
-
-    let collections = column(
-        collections.map(|collection| btn(collection, state.selected.contains(&collection.id))),
-    )
-    .spacing(8.0);
-
-    let collections = scrollable(collections).spacing(16.0);
-
-    let collections = container(collections)
-        .padding(if is_empty { [0, 0] } else { [6, 8] })
-        .style(|theme: &Theme| {
-            let color = theme.schema().secondary.strong.color;
-            let default = theme::container::transparent(theme);
-            let border = default.border.color(color).width(1.5);
-
-            container::Style { border, ..default }
-        });
-
-    let new = button(
-        row!(icons::icon(icons::ADD).size(H7), sized_bold("New", H7))
-            .align_y(Vertical::Center)
-            .spacing(8),
-    )
-    .padding([2, 4])
-    .on_press(HomeMessage::NewCollection)
-    .style(theme::button::text_primary);
-
-    let collections = column!(new, collections)
-        .spacing(5.0)
-        .align_x(Horizontal::Right);
-
-    let actions = {
-        let save = save_btn().on_press(HomeMessage::CollectionAdd(CollectionAddMessage::Save));
-
-        let cancel = cancel_btn().on_press(HomeMessage::CloseModal);
-
-        row!(save, cancel).spacing(100)
-    };
-
-    let content = column!(title, collections, actions)
-        .spacing(24)
-        .align_x(Horizontal::Center);
-
-    modal_container(content).width(Length::Fit.max(400))
+    modal_container(content).width(width).padding([12, 20])
 }
 
 pub fn draw_delete_confirm<'a>(
     name: &'a str,
     message: HomeMessage,
 ) -> impl Widget<HomeMessage> + 'a {
-    let title = h6("Confirm Deletion");
+    let title = h6("Remove from library?");
 
-    let body = sized_medium(format!("Are you sure you want to delete \"{name}\""), P);
+    let body = sized_medium(format!("Are you sure you want to remove \"{name}\"?"), P);
 
     let delete = button(medium("Delete"))
         .on_press(message)
@@ -317,15 +196,15 @@ pub fn draw_delete_confirm<'a>(
 
     let cancel = button(medium("Cancel"))
         .on_press(HomeMessage::CloseModal)
-        .style(theme::button::primary);
+        .style(theme::button::subtle_2);
 
-    let actions = row!(cancel, delete).spacing(80.0).align_y(Vertical::Center);
+    let actions = dialog_buttons(delete, cancel);
 
     let content = column!(title, body, actions)
-        .spacing(40)
+        .spacing(16)
         .align_x(Horizontal::Center);
 
-    modal_container(content).width(Length::Fit.max(500))
+    modal_container(content).padding([12, 16]).width(Length::Fit.max(450))
 }
 
 pub fn draw_collection_triggers<'a>(
@@ -436,13 +315,10 @@ pub fn draw_collection_triggers<'a>(
             .align_x(Horizontal::Center)
     };
 
-    let actions = {
-        let save = save_btn().on_press(HomeMessage::Trigger(TriggerMessage::Save));
-
-        let cancel = cancel_btn().on_press(HomeMessage::CloseModal);
-
-        row!(save, cancel).spacing(100)
-    };
+    let actions = dialog_actions(
+        HomeMessage::Trigger(TriggerMessage::Save),
+        HomeMessage::CloseModal,
+    );
 
     let content = column!(title, content.map(HomeMessage::Trigger), actions)
         .spacing(24)
@@ -1294,242 +1170,10 @@ pub fn draw_delete_trigger<'a>(
     content
 }
 
-pub fn draw_selection<'a>(items: usize) -> impl Widget<HomeMessage> + 'a {
-    let dimensions = 76;
-
-    let play = button(icons::icon(PLAY).size(40).center())
-        .on_press(SelectionMessage::Play)
-        .width(56)
-        .height(56)
-        .style(|theme, status| {
-            let default = theme::button::weak_primary(theme, status);
-            let text = theme::button::text_primary(theme, status);
-            let border = default.border.rounded(100.0);
-
-            button::Style {
-                border,
-                text_color: text.text_color,
-                ..default
-            }
-        });
-    let count = sized_medium(items.to_string(), P);
-
-    let cancel = button(icons::icon(CANCEL).size(H6))
-        .padding(0)
-        .style(theme::button::text_danger)
-        .on_press(SelectionMessage::Cancel);
-
-    let extra = column!(cancel, space::vertical(), count);
-
-    let content = row!(play, extra)
-        .width(dimensions)
-        .height(dimensions)
-        .spacing(4.0)
-        .align_y(Vertical::Center);
-
-    let content = container(content)
-        .align_y(Vertical::Center)
-        .align_x(Horizontal::Center)
-        .padding([40, 20])
-        .style(|theme| {
-            let default = theme::container::bs(theme);
-            let background = default
-                .background
-                .map(|background| background.scale_alpha(0.25));
-
-            container::Style {
-                background,
-                ..default
-            }
-        });
-
-    content.map(HomeMessage::Selection)
-}
-
-pub fn draw_wishlist<'a>(state: &'a WishNewState) -> impl Widget<HomeMessage> + 'a {
-    let width = 550;
-    let height = 325;
-    let size = P;
-    let padding = Padding::from([6, 6]);
-
-    let name = {
-        let name = match state.kind {
-            WishKindSelection::Movie => "Movie name",
-            _ => "Show name",
-        };
-        let is_root = matches!(
-            state.kind,
-            WishKindSelection::Show | WishKindSelection::Movie
-        );
-
-        let label = medium(name);
-
-        let input_style = theme::text_input::required(state.invalid_name());
-
-        let input = text_input("", state.name())
-            .id(state.name_input.clone())
-            .on_input(|input| HomeMessage::WishViewMessage(WishViewMessage::Name(input)))
-            .on_submit_maybe(is_root.then_some(HomeMessage::WishViewMessage(WishViewMessage::Save)))
-            .font(regular_font())
-            .padding(padding)
-            .size(P)
-            .style(input_style)
-            .width(Length::Fill);
-
-        column!(label, input).spacing(3)
-    };
-
-    let extra: Option<Element<'_, HomeMessage>> = match state.kind {
-        WishKindSelection::Show | WishKindSelection::Movie => None,
-        WishKindSelection::Season => {
-            let label = medium("Season number:");
-            let input_style = theme::text_input::required(state.invalid_season());
-
-            let input = text_input("", state.season())
-                .id(state.season_input.clone())
-                .on_input(|input| HomeMessage::WishViewMessage(WishViewMessage::Season(input)))
-                .align_x(Horizontal::Right)
-                .font(regular_font())
-                .size(P)
-                .padding([4, 6])
-                .style(input_style)
-                .width(40.0);
-
-            Some(
-                row!(label, input)
-                    .spacing(12.0)
-                    .align_y(Vertical::Center)
-                    .boxed(),
-            )
-        }
-        WishKindSelection::Episode => {
-            let padding = [4, 6];
-
-            let season = {
-                let label = medium("Season number:");
-                let input_style = theme::text_input::required(state.invalid_season());
-
-                let input = text_input("", state.season())
-                    .id(state.season_input.clone())
-                    .on_input(|input| HomeMessage::WishViewMessage(WishViewMessage::Season(input)))
-                    .font(regular_font())
-                    .align_x(Horizontal::Right)
-                    .size(P)
-                    .padding(padding)
-                    .style(input_style)
-                    .width(40.0);
-
-                row!(label, input).spacing(12.0).align_y(Vertical::Center)
-            };
-
-            let episode = {
-                let label = medium("Episode number:");
-                let input_style = theme::text_input::required(state.invalid_episode());
-
-                let input = text_input("", state.episode())
-                    .id(state.episode_input.clone())
-                    .on_input(|input| HomeMessage::WishViewMessage(WishViewMessage::Episode(input)))
-                    .size(P)
-                    .align_x(Horizontal::Right)
-                    .font(regular_font())
-                    .padding(padding)
-                    .style(input_style)
-                    .width(40.0);
-
-                row!(label, input).spacing(12.0).align_y(Vertical::Center)
-            };
-
-            Some(
-                row!(season, episode)
-                    .spacing(40)
-                    .align_y(Vertical::Center)
-                    .boxed(),
-            )
-        }
-    };
-
-    let source = {
-        let label = medium("Source:");
-        let handle = picklist_handle(size);
-
-        let source = pick_list(Some(state.source), SourceSet::VARIANTS, |source| {
-            source.to_str().to_owned()
-        })
-        .style(theme::pick_list::default)
-        .font(regular_font())
-        .on_select(|kind| HomeMessage::WishViewMessage(WishViewMessage::Source(kind)))
-        .handle(handle)
-        .padding([5, 10])
-        .text_size(size);
-
-        row!(label, space::horizontal(), source)
-            .spacing(40.0)
-            .align_y(Vertical::Center)
-    };
-
-    let kind = {
-        let label = medium("Media Type:");
-        let handle = picklist_handle(size);
-
-        let kind = pick_list(Some(state.kind), WishKindSelection::VARIANTS, |kind| {
-            match kind {
-                WishKindSelection::Movie => "Movie",
-                WishKindSelection::Show => "Show",
-                WishKindSelection::Season => "Season",
-                WishKindSelection::Episode => "Episode",
-            }
-            .to_owned()
-        })
-        .style(theme::pick_list::default)
-        .font(regular_font())
-        .on_select(|kind| HomeMessage::WishViewMessage(WishViewMessage::Kind(kind)))
-        .handle(handle)
-        .padding([5, 10])
-        .text_size(size);
-
-        row!(label, space::horizontal(), kind)
-            .spacing(40.0)
-            .align_y(Vertical::Center)
-    };
-
-    let id = {
-        let label = medium("Source Id (optional):");
-
-        let input = text_input("", &state.source_id)
-            .on_input(|input| HomeMessage::WishViewMessage(WishViewMessage::SourceId(input)))
-            .align_x(Horizontal::Right)
-            .style(theme::text_input::default)
-            .font(regular_font())
-            .size(P)
-            .padding([4, 6])
-            .width(80.0);
-
-        row!(label, space::horizontal(), input).align_y(Vertical::Center)
-    };
-
-    let actions = {
-        let save = save_btn().on_press(HomeMessage::WishViewMessage(WishViewMessage::Save));
-
-        let cancel = cancel_btn().on_press(HomeMessage::CloseModal);
-
-        column!(row!(save, cancel).spacing(80))
-            .align_x(Horizontal::Center)
-            .width(Length::Fill)
-    };
-
-    let content = column!(name, extra, kind, source, id).spacing(16.0);
-
-    let content = column!(content, actions).spacing(20.0);
-
-    modal_container(content)
-        .width(width)
-        .height(Length::Fit.max(height))
-}
-
 pub fn draw_wish<'a>(wish: &'a WishThumbnail, now: Instant) -> impl Widget<HomeMessage> + 'a {
     modal_container(wish.modal(now).map(HomeMessage::Wishlist))
-        .width(450)
-        .padding([8, 12])
+        // .width(450)
+        .padding([20, 20])
         .align_y(Vertical::Top)
 }
 
@@ -1544,60 +1188,48 @@ pub fn draw_movie_edit<'a>(
 
     let overview = media_overview(&state.overview, MovieEditMessage::Overview);
 
-    let ratings = media_rating(&state.ratings, MovieEditMessage::Rating);
+    let ratings = media_rating(
+        &state.ratings,
+        MovieEditMessage::Rating,
+        MovieEditMessage::Rate,
+    );
 
     let watched = media_mark(state.watched, MovieEditMessage::MarkWatched);
 
     let archive = media_archive(state.archive, MovieEditMessage::Archive);
 
-    let videos = draw_videos(
-        videos,
-        state.expanded_video(),
-        state.selected_video,
-        MovieEditMessage::Video,
-        MovieEditMessage::VideoExpanded,
-    );
+    let videos = draw_videos(videos, state.selected_video, MovieEditMessage::Video);
 
-    let audio = draw_audio(
-        audio,
-        state.expanded_audio(),
-        state.selected_audio,
-        MovieEditMessage::Audio,
-        MovieEditMessage::AudioExpanded,
-    );
+    let audio = draw_audio(audio, state.selected_audio, MovieEditMessage::Audio);
 
     let subtitles = draw_subs(
         subs,
-        state.expanded_subs(),
         state.selected_sub,
         MovieEditMessage::Subtitle,
         MovieEditMessage::SubDelete,
-        MovieEditMessage::SubsExpanded,
     );
 
     let source = media_source(&state.source, Some(MovieEditMessage::Source));
 
     let source_id = media_source_id(state.source, &state.source_id, MovieEditMessage::SourceId);
 
-    let refetch = media_icon_btn(REFRESH, "Refetch").on_press(MovieEditMessage::Refetch);
+    let refetch = media_icon_btn(REFRESH, "Refetch metadata").on_press(MovieEditMessage::Refetch);
 
-    let remove = media_icon_btn(DELETE, "Delete")
-        .on_press(MovieEditMessage::Remove)
-        .style(theme::button::danger);
+    let remove = media_delete_btn(MovieEditMessage::Remove);
 
     let poster = media_image(
-        "Poster: ",
+        "Poster",
         state.poster.as_deref(),
         MovieEditMessage::PickPoster,
     );
 
     let backdrop = media_image(
-        "Backdrop: ",
+        "Backdrop",
         state.backdrop.as_deref(),
         MovieEditMessage::PickBackdrop,
     );
 
-    let dir = dir_select(
+    let dir = media_dir_select(
         dirs,
         state.dir,
         MovieEditMessage::Directory,
@@ -1608,10 +1240,22 @@ pub fn draw_movie_edit<'a>(
     let path = media_path(&state.path, MovieEditMessage::PickPath);
 
     let content = column!(
-        name, overview, ratings, watched, archive, videos, audio, subtitles, source, source_id,
-        poster, backdrop, dir, path, refetch, remove,
+        media_section("DETAILS", [name.boxed(), overview.boxed(), ratings.boxed()]),
+        media_section("STATUS", [watched.boxed(), archive.boxed()]),
+        media_section(
+            "PLAYBACK",
+            [videos.boxed(), audio.boxed(), subtitles.boxed()]
+        ),
+        media_section("ARTWORK", [poster.boxed(), backdrop.boxed()]),
+        media_section(
+            "METADATA",
+            [source.boxed(), source_id.boxed(), refetch.boxed()]
+        ),
+        media_section("FILE", [dir.boxed(), path.boxed()]),
+        rule::horizontal(1.0),
+        remove
     )
-    .spacing(24);
+    .spacing(32);
 
     media_layout(
         content.map(HomeMessage::MovieEdit),
@@ -1627,7 +1271,11 @@ pub fn draw_show_edit<'a>(
 
     let overview = media_overview(&state.overview, ShowEditMessage::Overview);
 
-    let ratings = media_rating(&state.ratings, ShowEditMessage::Rating);
+    let ratings = media_rating(
+        &state.ratings,
+        ShowEditMessage::Rating,
+        ShowEditMessage::Rate,
+    );
 
     let watched = media_mark(state.watched, ShowEditMessage::MarkWatched);
 
@@ -1637,25 +1285,23 @@ pub fn draw_show_edit<'a>(
 
     let source_id = media_source_id(state.source, &state.source_id, ShowEditMessage::SourceId);
 
-    let refetch = media_icon_btn(REFRESH, "Refetch").on_press(ShowEditMessage::Refetch);
+    let refetch = media_icon_btn(REFRESH, "Refetch metadata").on_press(ShowEditMessage::Refetch);
 
-    let remove = media_icon_btn(DELETE, "Delete")
-        .on_press(ShowEditMessage::Remove)
-        .style(theme::button::danger);
+    let remove = media_delete_btn(ShowEditMessage::Remove);
 
     let poster = media_image(
-        "Poster: ",
+        "Poster",
         state.poster.as_deref(),
         ShowEditMessage::PickPoster,
     );
 
     let backdrop = media_image(
-        "Backdrop: ",
+        "Backdrop",
         state.backdrop.as_deref(),
         ShowEditMessage::PickBackdrop,
     );
 
-    let dir = dir_select(
+    let dir = media_dir_select(
         dirs,
         state.dir,
         ShowEditMessage::Directory,
@@ -1666,10 +1312,18 @@ pub fn draw_show_edit<'a>(
     let path = media_path(&state.path, ShowEditMessage::PickPath);
 
     let content = column!(
-        name, overview, ratings, watched, archive, source, source_id, poster, backdrop, dir, path,
-        refetch, remove,
+        media_section("DETAILS", [name.boxed(), overview.boxed(), ratings.boxed()]),
+        media_section("STATUS", [watched.boxed(), archive.boxed()]),
+        media_section("ARTWORK", [poster.boxed(), backdrop.boxed()]),
+        media_section(
+            "METADATA",
+            [source.boxed(), source_id.boxed(), refetch.boxed()]
+        ),
+        media_section("FILE", [dir.boxed(), path.boxed()]),
+        rule::horizontal(1.0),
+        remove
     )
-    .spacing(24);
+    .spacing(32);
 
     media_layout(
         content.map(HomeMessage::ShowEdit),
@@ -1682,7 +1336,11 @@ pub fn draw_season_edit<'a>(state: &'a SeasonEditState) -> impl Widget<HomeMessa
 
     let overview = media_overview(&state.overview, SeasonEditMessage::Overview);
 
-    let ratings = media_rating(&state.ratings, SeasonEditMessage::Rating);
+    let ratings = media_rating(
+        &state.ratings,
+        SeasonEditMessage::Rating,
+        SeasonEditMessage::Rate,
+    );
 
     let watched = media_mark(state.watched, SeasonEditMessage::MarkWatched);
 
@@ -1692,14 +1350,12 @@ pub fn draw_season_edit<'a>(state: &'a SeasonEditState) -> impl Widget<HomeMessa
 
     let source_id = media_source_id(state.source, &state.source_id, SeasonEditMessage::SourceId);
 
-    let refetch = media_icon_btn(REFRESH, "Refetch").on_press(SeasonEditMessage::Refetch);
+    let refetch = media_icon_btn(REFRESH, "Refetch metadata").on_press(SeasonEditMessage::Refetch);
 
-    let remove = media_icon_btn(DELETE, "Delete")
-        .on_press(SeasonEditMessage::Remove)
-        .style(theme::button::danger);
+    let remove = media_delete_btn(SeasonEditMessage::Remove);
 
     let poster = media_image(
-        "Poster: ",
+        "Poster",
         state.poster.as_deref(),
         SeasonEditMessage::PickPoster,
     );
@@ -1709,10 +1365,18 @@ pub fn draw_season_edit<'a>(state: &'a SeasonEditState) -> impl Widget<HomeMessa
     let path = media_path(&state.path, SeasonEditMessage::PickPath);
 
     let content = column!(
-        name, overview, ratings, watched, archive, source, source_id, poster, dir, path, refetch,
+        media_section("DETAILS", [name.boxed(), overview.boxed(), ratings.boxed()]),
+        media_section("STATUS", [watched.boxed(), archive.boxed()]),
+        media_section("ARTWORK", [poster.boxed()]),
+        media_section(
+            "METADATA",
+            [source.boxed(), source_id.boxed(), refetch.boxed()]
+        ),
+        media_section("FILE", [dir.boxed(), path.boxed()]),
+        rule::horizontal(1.0),
         remove
     )
-    .spacing(24);
+    .spacing(32);
 
     media_layout(
         content.map(HomeMessage::SeasonEdit),
@@ -1730,62 +1394,62 @@ pub fn draw_episode_edit<'a>(
 
     let overview = media_overview(&state.overview, EpisodeEditMessage::Overview);
 
-    let ratings = media_rating(&state.ratings, EpisodeEditMessage::Rating);
+    let ratings = media_rating(
+        &state.ratings,
+        EpisodeEditMessage::Rating,
+        EpisodeEditMessage::Rate,
+    );
 
     let watched = media_mark(state.watched, EpisodeEditMessage::MarkWatched);
 
     let archive = media_archive(state.archive, EpisodeEditMessage::Archive);
 
-    let videos = draw_videos(
-        videos,
-        state.expanded_video(),
-        state.selected_video,
-        EpisodeEditMessage::Video,
-        EpisodeEditMessage::VideoExpanded,
-    );
+    let videos = draw_videos(videos, state.selected_video, EpisodeEditMessage::Video);
 
-    let audio = draw_audio(
-        audio,
-        state.expanded_audio(),
-        state.selected_audio,
-        EpisodeEditMessage::Audio,
-        EpisodeEditMessage::AudioExpanded,
-    );
+    let audio = draw_audio(audio, state.selected_audio, EpisodeEditMessage::Audio);
 
     let subtitles = draw_subs(
         subs,
-        state.expanded_subs(),
         state.selected_sub,
         EpisodeEditMessage::Subtitle,
         EpisodeEditMessage::SubDelete,
-        EpisodeEditMessage::SubsExpanded,
     );
 
     let source = media_source(&state.source, None::<fn(_) -> EpisodeEditMessage>);
 
     let source_id = media_source_id(state.source, &state.source_id, EpisodeEditMessage::SourceId);
 
-    let refetch = media_icon_btn(REFRESH, "Refetch").on_press(EpisodeEditMessage::Refetch);
+    let refetch = media_icon_btn(REFRESH, "Refetch metadata").on_press(EpisodeEditMessage::Refetch);
 
     let dir = media_dir(&state.dir);
 
     let path = media_path(&state.path, EpisodeEditMessage::PickPath);
 
-    let remove = media_icon_btn(DELETE, "Delete")
-        .on_press(EpisodeEditMessage::Remove)
-        .style(theme::button::danger);
+    let remove = media_delete_btn(EpisodeEditMessage::Remove);
 
     let poster = media_image(
-        "Poster: ",
+        "Poster",
         state.poster.as_deref(),
         EpisodeEditMessage::PickPoster,
     );
 
     let content = column!(
-        name, overview, ratings, watched, archive, videos, audio, subtitles, source, source_id,
-        poster, dir, path, refetch, remove
+        media_section("DETAILS", [name.boxed(), overview.boxed(), ratings.boxed()]),
+        media_section("STATUS", [watched.boxed(), archive.boxed()]),
+        media_section(
+            "PLAYBACK",
+            [videos.boxed(), audio.boxed(), subtitles.boxed()]
+        ),
+        media_section("ARTWORK", [poster.boxed()]),
+        media_section(
+            "METADATA",
+            [source.boxed(), source_id.boxed(), refetch.boxed()]
+        ),
+        media_section("FILE", [dir.boxed(), path.boxed()]),
+        rule::horizontal(1.0),
+        remove
     )
-    .spacing(24);
+    .spacing(32);
 
     media_layout(
         content.map(HomeMessage::EpisodeEdit),
@@ -1795,10 +1459,8 @@ pub fn draw_episode_edit<'a>(
 
 fn draw_videos<'a, Message: 'a + Clone, F>(
     videos: &'a [VideoInfo],
-    expanded: bool,
     selected: Option<VideoInfoId>,
     on_select: F,
-    on_expand: impl Fn(bool) -> Message + 'a,
 ) -> Option<impl Widget<Message> + 'a>
 where
     F: Fn(VideoInfoId) -> Message + 'a + Clone,
@@ -1807,94 +1469,35 @@ where
         return None;
     }
 
-    let label = {
-        let icon = if expanded {
-            icons::CHEV_UP
-        } else {
-            icons::CHEV_DOWN
-        };
-        let icon = icons::icon(icon).size(P);
-
-        row!(media_label("Video"), space::horizontal(), icon)
-            .width(Length::Fill)
-            .padding([2, 2])
+    let to_string = |video: &VideoInfo| {
+        [
+            video.codec.clone(),
+            Some(video.resolution()),
+            (video.framerate > 0.0).then(|| format!("{:.1} fps", video.framerate)),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|value| [String::from(" • "), value])
+        .skip(1)
+        .collect::<String>()
     };
 
-    let size = H7;
+    let selected = selected.and_then(|id| videos.iter().find(|video| video.id == id));
 
-    let rad = table::column(empty(), |video: &VideoInfo| {
-        radio("", video.id, selected, on_select.clone())
-            .size(12)
-            .spacing(0)
-    })
-    .align_y(Vertical::Center);
+    let list = pick_list(selected, videos, to_string).on_select(move |video| on_select(video.id));
 
-    let codec = table::column(empty(), |video: &VideoInfo| {
-        let codec = video.codec.as_deref().unwrap_or("unknown codec");
-        button(sized_regular(codec, size))
-            .on_press(on_select(video.id))
-            .padding(0)
-            .style(theme::button::text)
-    })
-    .align_y(Vertical::Center);
-
-    let resolution = table::column(empty(), |video: &VideoInfo| {
-        button(sized_regular(video.resolution(), size))
-            .on_press(on_select(video.id))
-            .padding(0)
-            .style(theme::button::text)
-    })
-    .align_y(Vertical::Center);
-
-    let framerate = table::column(empty(), |video: &VideoInfo| {
-        if video.framerate > 0.0 {
-            let framerate = format!("{:.2} fps", video.framerate);
-
-            Some(
-                button(sized_regular(framerate, size))
-                    .on_press(on_select(video.id))
-                    .padding(0)
-                    .style(theme::button::text),
-            )
-        } else {
-            None
-        }
-    })
-    .align_y(Vertical::Center);
-
-    let bitrate = table::column(empty(), |video: &VideoInfo| {
-        if video.bitrate > 0 {
-            let bitrate = format!("{:.2} Mbps", video.bitrate as f32 / 1_000_000.0);
-
-            Some(
-                button(sized_regular(bitrate, size))
-                    .on_press(on_select(video.id))
-                    .padding(0)
-                    .style(theme::button::text),
-            )
-        } else {
-            None
-        }
-    })
-    .align_y(Vertical::Center);
-
-    let content = table([rad, codec, resolution, bitrate, framerate], videos).separator(0);
-
-    Some(
-        expandable(label, content)
-            .width(Length::Fill)
-            .expanded(expanded)
-            .on_expand(on_expand)
-            .spacing(0),
-    )
+    Some(media_playback_chips(
+        "VIDEO",
+        videos.len(),
+        list,
+        widget::void(),
+    ))
 }
 
 fn draw_audio<'a, Message: 'a + Clone, F>(
     audio: &'a [Audio],
-    expanded: bool,
     selected: Option<AudioId>,
     on_select: F,
-    on_expand: impl Fn(bool) -> Message + 'a,
 ) -> Option<impl Widget<Message> + 'a>
 where
     F: Fn(AudioId) -> Message + 'a + Clone,
@@ -1903,111 +1506,50 @@ where
         return None;
     }
 
-    let label = {
-        let icon = if expanded {
-            icons::CHEV_UP
-        } else {
-            icons::CHEV_DOWN
-        };
-        let icon = icons::icon(icon).size(P);
+    fn known(value: &str) -> Option<String> {
+        (!value.is_empty() && !value.eq_ignore_ascii_case("unknown")).then_some(value.to_owned())
+    }
 
-        row!(media_label("Audio"), space::horizontal(), icon)
-            .width(Length::Fill)
-            .padding([2, 2])
+    fn channels(n: u32) -> String {
+        match n {
+            1 => "Mono".into(),
+            2 => "2.0".into(),
+            6 => "5.1".into(),
+            8 => "7.1".into(),
+            n => format!("{n} ch"),
+        }
+    }
+
+    let to_string = |audio: &Audio| {
+        [
+            audio.lang.as_deref().and_then(known),
+            audio.codec.clone(),
+            (audio.channels > 0).then(|| channels(audio.channels)),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|value| [String::from(" • "), value])
+        .skip(1)
+        .collect::<String>()
     };
 
-    let size = H7;
-    let radio = table::column(empty(), |audio: &Audio| {
-        radio("", audio.id, selected, on_select.clone())
-            .size(12)
-            .spacing(0)
-    })
-    .align_y(Vertical::Center);
+    let selected = selected.and_then(|id| audio.iter().find(|audio| audio.id == id));
 
-    let lang = table::column(empty(), |audio: &Audio| {
-        let lang = audio.lang.as_deref().unwrap_or("unk. lang");
-        button(sized_regular(lang, size))
-            .on_press(on_select(audio.id))
-            .padding(0)
-            .style(theme::button::text)
-    })
-    .align_y(Vertical::Center);
+    let list = pick_list(selected, audio, to_string).on_select(move |audio| on_select(audio.id));
 
-    let codec = table::column(empty(), |audio: &Audio| {
-        let codec = audio.codec.as_deref().unwrap_or("unk. codec");
-        button(sized_regular(codec, size))
-            .on_press(on_select(audio.id))
-            .padding(0)
-            .style(theme::button::text)
-    })
-    .align_y(Vertical::Center);
-
-    let bitrate = table::column(empty(), |audio: &Audio| {
-        if audio.bitrate > 0 {
-            let bitrate = format!("{:.2} kbps", audio.bitrate as f32 / 1000.0);
-
-            Some(
-                button(sized_regular(bitrate, size))
-                    .on_press(on_select(audio.id))
-                    .padding(0)
-                    .style(theme::button::text),
-            )
-        } else {
-            None
-        }
-    })
-    .align_y(Vertical::Center);
-
-    let sample = table::column(empty(), |audio: &Audio| {
-        if audio.sample_rate > 0 {
-            let sample = format!("{} Hz", audio.sample_rate);
-
-            Some(
-                button(sized_regular(sample, size))
-                    .on_press(on_select(audio.id))
-                    .padding(0)
-                    .style(theme::button::text),
-            )
-        } else {
-            None
-        }
-    })
-    .align_y(Vertical::Center);
-
-    let channels = table::column(empty(), |audio: &Audio| {
-        if audio.channels > 0 {
-            let channels = format!("{} chan.", audio.channels);
-
-            Some(
-                button(sized_regular(channels, size))
-                    .on_press(on_select(audio.id))
-                    .padding(0)
-                    .style(theme::button::text),
-            )
-        } else {
-            None
-        }
-    })
-    .align_y(Vertical::Center);
-
-    let content = table([radio, lang, codec, bitrate, sample, channels], audio).separator(0);
-
-    Some(
-        expandable(label, content)
-            .width(Length::Fill)
-            .expanded(expanded)
-            .on_expand(on_expand)
-            .spacing(0),
-    )
+    Some(media_playback_chips(
+        "AUDIO",
+        audio.len(),
+        list,
+        widget::void(),
+    ))
 }
 
 fn draw_subs<'a, Message: 'a + Clone, F>(
     subs: &'a [Subtitle],
-    expanded: bool,
     selected: Option<SubtitleId>,
     on_select: F,
     on_delete: impl Fn(SubtitleId) -> Message + 'a,
-    on_expand: impl Fn(bool) -> Message + 'a,
 ) -> Option<impl Widget<Message> + 'a>
 where
     F: Fn(SubtitleId) -> Message + 'a + Clone,
@@ -2016,81 +1558,91 @@ where
         return None;
     }
 
-    let label = {
-        let icon = if expanded {
-            icons::CHEV_UP
-        } else {
-            icons::CHEV_DOWN
-        };
-        let icon = icons::icon(icon).size(P);
-
-        row!(media_label("Subtitle"), space::horizontal(), icon)
-            .width(Length::Fill)
-            .padding([2, 2])
+    let to_string = |sub: &Subtitle| match &sub.kind {
+        registry::models::SubtitleKind::Embedded => {
+            format!("{} • {}", sub.lang, sub.title)
+        }
+        registry::models::SubtitleKind::Loaded { path, .. } => {
+            let path = trim_path(path, 1);
+            format!("External • {path}")
+        }
     };
 
-    let size = H7;
+    let (selected, external_selected) = selected
+        .and_then(|id| {
+            subs.iter().find_map(|sub| {
+                if sub.id == id {
+                    Some((
+                        sub,
+                        matches!(sub.kind, registry::models::SubtitleKind::Loaded { .. })
+                            .then_some(sub.id),
+                    ))
+                } else {
+                    None
+                }
+            })
+        })
+        .unzip();
 
-    let radio = table::column(empty(), |sub: &Subtitle| {
-        radio("", sub.id, selected, on_select.clone())
-            .size(12)
-            .spacing(0)
-    })
-    .align_y(Vertical::Center);
+    let list = pick_list(selected, subs, to_string).on_select(move |sub| on_select(sub.id));
 
-    let title = table::column(empty(), |sub: &Subtitle| {
-        button(sized_regular(&sub.title, size))
-            .on_press(on_select(sub.id))
-            .padding(0)
-            .style(theme::button::text)
-    })
-    .align_y(Vertical::Center);
-
-    let lang = table::column(empty(), |sub: &Subtitle| {
-        button(sized_regular(&sub.lang, size))
-            .on_press(on_select(sub.id))
-            .padding(0)
-            .style(theme::button::text)
-    })
-    .align_y(Vertical::Center);
-
-    let kind = table::column(empty(), |sub: &Subtitle| {
-        let kind = match &sub.kind {
-            registry::models::SubtitleKind::Embedded => "embedded".to_owned(),
-            registry::models::SubtitleKind::Loaded { path, .. } => trim_path(path, 3),
-        };
-
-        button(marquee(kind).size(size).width(225).font(mono_font()))
-            .on_press(on_select(sub.id))
-            .padding(0)
-            .style(theme::button::text)
-    })
-    .align_y(Vertical::Center);
-
-    let delete = table::column(empty(), |sub: &Subtitle| match &sub.kind {
-        registry::models::SubtitleKind::Embedded => None,
-        registry::models::SubtitleKind::Loaded { .. } => Some(
-            icons::text_button(icons::CANCEL)
+    let delete = external_selected.flatten().map(|id| {
+        tooltip(
+            button(icon(CANCEL).size(H7))
+                .style(theme::button::text)
                 .padding(0)
-                .on_press(on_delete(sub.id))
-                .boxed(),
-        ),
-    })
-    .align_y(Vertical::Center);
+                .on_press(on_delete(id)),
+            "Remove subtitle",
+        )
+    });
 
-    let content = table([radio, title, lang, kind, delete], subs).separator(0);
+    Some(media_playback_chips("SUBTITLE", subs.len(), list, delete))
+}
 
-    Some(
-        expandable(label, content)
-            .width(Length::Fill)
-            .expanded(expanded)
-            .on_expand(on_expand)
-            .spacing(0),
-    )
+fn media_playback_chips<'a, Message: 'a + Clone, T: PartialEq + Clone>(
+    label: &'a str,
+    count: usize,
+    list: widget::PickList<'a, T, &'a [T], &T, Message, Theme>,
+    delete: impl Widget<Message> + 'a,
+) -> impl Widget<Message> + 'a {
+    let label = {
+        let label = media_label(label);
+
+        let count = (count > 1).then(|| {
+            container(sized_medium(count, H8))
+                .padding([2, 4])
+                .style(theme::container::bordered)
+        });
+
+        row!(label, count)
+            .spacing(6)
+            .align_y(Vertical::Center)
+            .width(100)
+    };
+
+    let list = list
+        .style(theme::pick_list::secondary)
+        .ellipsis(text::Ellipsis::End)
+        .width(Length::Fill)
+        .font(regular_font())
+        .handle(picklist_handle(H7))
+        .padding([5, 10])
+        .text_size(H7);
+
+    let content = row!(list, delete)
+        .width(Length::Fill)
+        .spacing(8)
+        .align_y(Vertical::Center);
+
+    let content = row!(label, content).spacing(0).align_y(Vertical::Center);
+
+    container(content)
+        .padding([5, 12])
+        .style(|theme| theme::container::bordered(theme))
 }
 
 fn media_label<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a, Theme> {
-    sized_medium(label, P)
+    sized_medium(label, H7)
 }
 
 fn media_name<'a, Message: 'a + Clone>(
@@ -2105,7 +1657,7 @@ fn media_name<'a, Message: 'a + Clone>(
         .font(regular_font())
         .style(theme::text_input::default)
         .padding(PADDING_5)
-        .style(theme::text_input::default)
+        .style(theme::text_input::secondary)
         .width(Length::Fill);
 
     column!(label, input).spacing(3)
@@ -2121,6 +1673,7 @@ fn media_overview<'a, Message: 'a + Clone>(
         .padding(PADDING_5)
         .height(175)
         .font(regular_font())
+        .style(theme::text_editor::secondary)
         .on_action(on_edit);
 
     column!(label, content).spacing(3)
@@ -2129,33 +1682,78 @@ fn media_overview<'a, Message: 'a + Clone>(
 fn media_rating<'a, Message: 'a + Clone>(
     rating: &'a str,
     on_input: impl Fn(String) -> Message + 'a,
+    on_rate: impl Fn(u8) -> Message + 'a,
 ) -> impl Widget<Message> + 'a {
-    let label = media_label("Rating: ");
+    let label = media_label("Rating");
+
+    let stars = {
+        let rating = rating.parse::<f32>().ok();
+
+        rating_stars(rating, on_rate)
+    };
 
     let content = {
-        let extra = sized_regular("/5", H7);
+        let extra = sized_regular("/5", P);
 
         let value = text_input("", rating)
             .font(regular_font())
-            .padding(PADDING_5)
+            .padding([3, 5])
             .align_x(Horizontal::Right)
-            .width(80.0)
-            .style(theme::text_input::default)
+            .width(50.0)
+            .size(P)
+            .style(theme::text_input::secondary)
             .on_input(on_input);
 
         row!(value, extra).spacing(2.0).align_y(Vertical::Center)
     };
 
-    row!(label, space::horizontal(), content).align_y(Vertical::Center)
+    let content = row!(stars, content).spacing(20).align_y(Vertical::Center);
+
+    column!(label, content).spacing(4)
+}
+
+pub fn rating_stars<'a, Message: 'a + Clone>(
+    rating: Option<f32>,
+    on_rate: impl Fn(u8) -> Message + 'a,
+) -> impl Widget<Message> + 'a {
+    let star = move |unicode: char, value: u8| {
+        button(icon(unicode).size(P).style(theme::text::ps))
+            .padding(0)
+            .style(theme::button::text)
+            .on_press(on_rate(value + 1))
+    };
+
+    match rating {
+        Some(value) => {
+            let rating = (value * 10.0).round() / 10.0;
+
+            let s_n = (rating.trunc() as u8).clamp(0, 5);
+            let rem = 5 - s_n;
+            let frac = rating.fract() >= 0.5;
+            let u_n = if frac { rem.saturating_sub(1) } else { rem };
+            let f_n = rem - u_n;
+
+            let stars = (0..s_n).map(|i| star(STAR, i));
+            let frac = (s_n..s_n + f_n).map(|i| star(HALF_STAR, i));
+            let unstars = (s_n + f_n..s_n + f_n + u_n).map(|i| star(UNSTAR, i));
+
+            row(stars.chain(frac).chain(unstars))
+                .spacing(6.0)
+                .align_y(Vertical::Center)
+        }
+        None => row((0..5).map(|i| star(UNSTAR, i)))
+            .align_y(Vertical::Center)
+            .spacing(6.0),
+    }
 }
 
 fn media_mark<'a, Message: 'a + Clone>(
     watched: bool,
     on_toggle: impl Fn(bool) -> Message + 'a,
 ) -> impl Widget<Message> + 'a {
-    let label = media_label("Mark as Watched");
+    let label = media_label("Mark as watched");
 
-    let content = checkbox(watched).size(P).on_toggle(on_toggle);
+    let content = toggler(watched).size(H5).on_toggle(on_toggle);
 
     row!(label, space::horizontal(), content).align_y(Vertical::Center)
 }
@@ -2171,7 +1769,7 @@ fn media_archive<'a, Message: 'a + Clone>(
     );
     let label = row!(label, help).spacing(4).align_y(Vertical::Center);
 
-    let content = toggler(archive).size(P).on_toggle(on_toggle);
+    let content = toggler(archive).size(H5).on_toggle(on_toggle);
 
     row!(label, space::horizontal(), content).align_y(Vertical::Center)
 }
@@ -2181,7 +1779,7 @@ fn media_source<'a, Message: 'a + Clone>(
     on_select: Option<impl Fn(SourceSet) -> Message + 'a>,
 ) -> impl Widget<Message> + 'a {
     let size = H7;
-    let label = media_label("Source:");
+    let label = media_label("Source");
     let handle = picklist_handle(size);
 
     let source = match on_select {
@@ -2210,18 +1808,20 @@ fn media_source_id<'a, Message: 'a + Clone>(
 ) -> impl Widget<Message> + 'a {
     let source_id = match source {
         SourceSet::Tmdb => {
-            let label = media_label("Source Id (optional):");
+            let label = media_label("Source ID");
+            let opt = sized_medium("(optional)", H8).style(theme::text::ns);
 
-            let input = text_input("", id)
+            let label = row([label, opt]).spacing(4).align_y(Vertical::Center);
+
+            let input = text_input("e.g. 2493", id)
                 .on_input(on_input)
-                .align_x(Horizontal::Right)
-                .style(theme::text_input::default)
+                .style(theme::text_input::secondary)
                 .font(regular_font())
                 .size(P)
                 .padding(PADDING_5)
-                .width(80.0);
+                .width(Length::Fill);
 
-            Some(row!(label, space::horizontal(), input).align_y(Vertical::Center))
+            Some(column!(label, input).spacing(4))
         }
         SourceSet::None => None,
     };
@@ -2239,7 +1839,15 @@ fn media_icon_btn<'a, Message: 'a + Clone>(
         .spacing(4.0)
         .align_y(Vertical::Center);
 
-    button(refetch).style(theme::button::subtle)
+    button(refetch)
+        .style(theme::button::subtle)
+        .padding([6, 14])
+}
+
+fn media_delete_btn<'a, Message: 'a + Clone>(on_delete: Message) -> impl Widget<Message> + 'a {
+    media_icon_btn(DELETE, "Delete from library")
+        .on_press(on_delete)
+        .style(theme::button::text_danger_out)
 }
 
 fn media_image<'a, Message: 'a + Clone>(
@@ -2253,17 +1861,18 @@ fn media_image<'a, Message: 'a + Clone>(
     let content = match path {
         Some(path) => {
             let path = trim_path(path, 3);
-            let path = path_container(path, size, true);
+            let path = path_container(path, size, true).style(theme::container::bw);
 
-            let redo = text_button(REFRESH).on_press(on_press);
+            let redo = icon(REFRESH);
 
-            row!(redo, path)
-                .spacing(3.0)
-                .align_y(Vertical::Center)
+            button(row!(redo, path).spacing(3.0).align_y(Vertical::Center))
+                .padding(0)
+                .style(theme::button::text)
+                .on_press(on_press)
                 .boxed()
         }
         None => {
-            let upload = row!(icon(UPLOAD).size(size), sized_medium("Upload", size))
+            let upload = row!(icon(UPLOAD).size(size), sized_medium("Replace", size))
                 .spacing(4.0)
                 .align_y(Vertical::Center);
 
@@ -2287,7 +1896,18 @@ fn media_dir<'a, Message: 'a>(path: &'a std::path::Path) -> impl Widget<Message>
     row!(label, space::horizontal(), content).align_y(Vertical::Center)
 }
 
-fn dir_select<'a, Message: 'a + Clone, F>(
+fn media_section<'a, Message: 'a>(
+    label: &'a str,
+    items: impl IntoIterator<Item = Element<'a, Message>>,
+) -> impl Widget<Message> + 'a {
+    column!(
+        sized_medium(label, H8).style(theme::text::bw),
+        column(items).spacing(16)
+    )
+    .spacing(10)
+}
+
+fn media_dir_select<'a, Message: 'a + Clone, F>(
     dirs: impl Iterator<Item = &'a Directory>,
     selected: DirectoryId,
     on_select: F,
@@ -2319,25 +1939,22 @@ where
     })
     .align_y(Vertical::Center);
 
-    let name = table::column(empty(), |dir: &Directory| {
-        button(sized_regular(&dir.name, size))
-            .on_press(on_select(dir.id))
-            .padding(0)
-            .style(theme::button::text)
-    })
-    .align_y(Vertical::Center);
-
     let path = table::column(empty(), |dir: &Directory| {
         let path = trim_path(&dir.path, 4);
 
-        button(marquee(path).size(size).direction(true).font(mono_font()))
-            .on_press(on_select(dir.id))
-            .padding(0)
-            .style(theme::button::text)
+        button(
+            marquee(path)
+                .ellipsis(text::Ellipsis::Start)
+                .size(size)
+                .font(mono_font()),
+        )
+        .on_press(on_select(dir.id))
+        .padding(0)
+        .style(theme::button::text)
     })
     .align_y(Vertical::Center);
 
-    let content = table([radio, name, path], dirs).separator(0);
+    let content = table([radio, path], dirs).separator(0);
 
     expandable(label, content)
         .width(Length::Fill)
@@ -2350,42 +1967,48 @@ fn media_path<'a, Message: 'a + Clone>(
     path: &'a std::path::Path,
     on_press: Message,
 ) -> impl Widget<Message> + 'a {
-    let size = H7;
-    let label = media_label("File:");
+    let label = media_label("Path");
 
     let content = {
         let path = trim_path(path, 3);
-        let path = path_container(path, size, true);
+        let path = path_container(path, H7, true)
+            .style(theme::container::bw)
+            .width(Length::Fill)
+            .padding([4, 8]);
 
-        let redo = text_button(REFRESH).on_press(on_press);
+        let redo = icon(REFRESH);
 
-        row!(redo, path).spacing(3.0).align_y(Vertical::Center)
+        button(row!(path, redo).spacing(6.0).align_y(Vertical::Center))
+            .padding(0)
+            .on_press(on_press)
+            .style(theme::button::text)
     };
 
-    row!(label, space::horizontal(), content).align_y(Vertical::Center)
+    column!(label, space::horizontal(), content)
 }
 
 fn media_layout<'a>(
     content: impl Widget<HomeMessage> + 'a,
     on_save: HomeMessage,
 ) -> impl Widget<HomeMessage> + 'a {
-    let actions = {
-        let save = save_btn().on_press(on_save);
+    let actions = column!(
+        rule::horizontal(1.0),
+        dialog_actions(on_save, HomeMessage::CloseModal)
+    )
+    .spacing(10)
+    .align_x(Horizontal::Center)
+    .width(Length::Fill);
 
-        let cancel = cancel_btn().on_press(HomeMessage::CloseModal);
-
-        column!(row!(save, cancel).spacing(80))
-            .align_x(Horizontal::Center)
-            .width(Length::Fill)
-    };
-
-    let content = scrollable(content).spacing(6).height(Length::Fill);
+    let content = scrollable(content)
+        .direction(scrollable::Direction::Vertical(scrollable::scrollbar()))
+        .spacing(8)
+        .height(Length::Fill);
 
     let content = column!(content, actions).spacing(28);
 
     modal_container(content)
         .width(500)
-        .padding([8, 10])
+        .padding(Padding::ZERO.vertical(12).left(16).right(3))
         .align_y(Vertical::Top)
 }
 

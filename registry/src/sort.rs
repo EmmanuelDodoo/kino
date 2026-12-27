@@ -152,6 +152,20 @@ impl Sort {
     pub fn position(&self, kind: SortKind) -> Option<(usize, bool)> {
         self.sorts[kind as usize].map(|(pos, asc)| (pos as usize, asc))
     }
+
+    pub fn first(&self) -> Option<[String; 2]> {
+        self.sorts.iter().enumerate().find_map(|(idx, kind)| {
+            let (pos, asc) = kind.as_ref()?;
+
+            if *pos != 0 {
+                return None;
+            }
+
+            let kind = SortKind::from_usize(idx);
+
+            Some([kind.label(), kind.desc(*asc)])
+        })
+    }
 }
 
 impl Default for Sort {
@@ -179,13 +193,13 @@ const SORTS: usize = 9;
 impl SortKind {
     pub const VISIBLE: [SortKind; 8] = [
         Self::Name,
-        Self::Duration,
-        Self::Progress,
-        Self::Rating,
-        Self::Added,
         Self::Recent,
-        Self::Watch,
+        Self::Added,
+        Self::Rating,
+        Self::Progress,
+        Self::Duration,
         Self::Release,
+        Self::Watch,
     ];
 
     pub const HIDDEN: [SortKind; 0] = [];
@@ -229,6 +243,90 @@ impl SortKind {
             8 => Self::Recent,
             _ => unreachable!("Sort Kind invalid idx"),
         }
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Self::Name => "Name",
+            Self::Added => "Date added",
+            Self::Recent => "Last watched",
+            Self::Rating => "Rating",
+            Self::Progress => "Progress",
+            Self::Duration => "Length",
+            Self::Release => "Release",
+            Self::Watch => "Watch count",
+            Self::Comments => "Comments",
+        }
+        .to_owned()
+    }
+
+    pub fn desc(&self, asc: bool) -> String {
+        match self {
+            Self::Name => {
+                if asc {
+                    "A-Z"
+                } else {
+                    "Z-A"
+                }
+            }
+            Self::Recent => {
+                if asc {
+                    "oldest first"
+                } else {
+                    "latest first"
+                }
+            }
+            Self::Added => {
+                if asc {
+                    "oldest first"
+                } else {
+                    "newest first"
+                }
+            }
+            Self::Rating => {
+                if asc {
+                    "lowest first"
+                } else {
+                    "highest first"
+                }
+            }
+            Self::Progress => {
+                if asc {
+                    "least progress first"
+                } else {
+                    "most progress first"
+                }
+            }
+            Self::Duration => {
+                if asc {
+                    "shortest first"
+                } else {
+                    "longest first"
+                }
+            }
+            Self::Release => {
+                if asc {
+                    "oldest first"
+                } else {
+                    "newest first"
+                }
+            }
+            Self::Watch => {
+                if asc {
+                    "least watched first"
+                } else {
+                    "most watched first"
+                }
+            }
+            Self::Comments => {
+                if asc {
+                    "least commented first"
+                } else {
+                    "most commented first"
+                }
+            }
+        }
+        .to_owned()
     }
 }
 

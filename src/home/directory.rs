@@ -1,10 +1,10 @@
 use super::{HomeMessage, Layout, MovieItem, PageKind, ShowItem, ViewMessage};
 use crate::Widget;
-use crate::utils::{Scroll, scroll_to};
+use crate::utils::{Scroll, scroll_to, scrollable};
 use iced::{
     Length, Padding, Task,
     time::Instant,
-    widget::{Column, column, grid, scrollable},
+    widget::{Column, column, container, grid},
 };
 
 use registry::models::{Directory, DirectoryId, ItemId};
@@ -113,65 +113,15 @@ impl DirectoryPage {
         shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
     ) -> impl Widget<DirectoryMessage> + 'a {
         let content = match layout {
-            Layout::List => self.list(now, movies, shows).boxed(),
             Layout::Grid => self.grid(now, movies, shows).boxed(),
             Layout::Compact => self.compact(now, movies, shows).boxed(),
         };
 
-        let content = column!(content).spacing(10).width(Length::Fill);
+        let content = container(content)
+            .width(Length::Fill)
+            .padding(iced::padding::right(6));
 
         content
-    }
-
-    fn list<'a>(
-        &self,
-        now: Instant,
-        mut movies: Peekable<impl Iterator<Item = &'a MovieItem>>,
-        mut shows: Peekable<impl Iterator<Item = &'a ShowItem>>,
-    ) -> impl Widget<DirectoryMessage> + 'a {
-        let id = self.id;
-
-        let content = Column::new()
-            .spacing(40)
-            .padding(Padding::new(10.0).bottom(0));
-
-        let content = if movies.peek().is_none() {
-            content
-        } else {
-            let movies = {
-                {
-                    let content =
-                        movies.map(|movie| movie.list(now, add, select, hover, shown, play));
-
-                    column(content).spacing(16.0)
-                }
-            };
-
-            content.push(movies.boxed())
-        };
-
-        let content = if shows.peek().is_none() {
-            content
-        } else {
-            let shows = {
-                {
-                    let content =
-                        shows.map(|thumbnail| thumbnail.list(now, add, select, hover, shown, play));
-
-                    column(content).spacing(16.0)
-                }
-            };
-
-            content.push(shows.boxed())
-        };
-
-        let content = scrollable(content)
-            .auto_scroll(true)
-            .spacing(0.5)
-            .id(self.scroll.id.clone())
-            .on_scroll(Message::Scroll);
-
-        content.map(move |message| DirectoryMessage { id, message })
     }
 
     fn compact<'a>(
@@ -191,8 +141,8 @@ impl DirectoryPage {
         } else {
             let movies = {
                 {
-                    let content = movies
-                        .map(|thumbnail| thumbnail.compact(now, add, select, hover, shown, play));
+                    let content =
+                        movies.map(|thumbnail| thumbnail.compact(now, select, hover, shown, play));
 
                     column(content).spacing(16.0)
                 }
@@ -206,8 +156,8 @@ impl DirectoryPage {
         } else {
             let shows = {
                 {
-                    let content = shows
-                        .map(|thumbnail| thumbnail.compact(now, add, select, hover, shown, play));
+                    let content =
+                        shows.map(|thumbnail| thumbnail.compact(now, select, hover, shown, play));
 
                     column(content).spacing(16.0)
                 }

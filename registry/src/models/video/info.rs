@@ -134,19 +134,26 @@ impl VideoInfo {
     }
 
     pub fn resolution(&self) -> String {
-        match (self.width, self.height) {
-            (7680, 4320) => "8K".to_owned(),
-            (3840, 2160) => "4K".to_owned(),
-            (4096, 2160) => "4K (DCI)".to_owned(),
-            (2048, 1080) => "2K (DCI)".to_owned(),
-            (2560, 1440) => "1440p (QHD)".to_owned(),
-            (1920, 1080) => "1080p (FHD)".to_owned(),
-            (1280, 720) => "720p (HD)".to_owned(),
-            (854, 480) => "480p (SD)".to_owned(),
-            (640, 360) => "360p".to_owned(),
-            (426, 240) => "240p".to_owned(),
-            (_, height) => format!("{height}p"),
-        }
+        let (w, h) = (self.width, self.height);
+        let at_least = |min_w, min_h| w >= min_w || h >= min_h;
+
+        let label = if at_least(7600, 4200) {
+            "8K"
+        } else if at_least(3800, 2000) {
+            "4K"
+        } else if at_least(2500, 1400) {
+            "1440p"
+        } else if at_least(1900, 1000) {
+            "1080p"
+        } else if at_least(1260, 700) {
+            "720p"
+        } else if at_least(840, 470) {
+            "480p"
+        } else {
+            return format!("{h}p");
+        };
+
+        label.to_owned()
     }
 
     pub fn insert<'a>(&self) -> Query<'a> {

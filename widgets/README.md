@@ -59,3 +59,15 @@
 <div align="center">
     <img src="showcase/font_selection.gif", width="300px" alt="Font Selection"/> 
 </div>
+
+##  Bipolar Slider 
+
+<div align="center">
+    <img src="showcase/bipolar-slider.gif", width="300px" alt="Bipolar Slider"/> 
+</div>
+
+##  Animated Chip 
+
+<div align="center">
+    <img src="showcase/chip.gif", width="300px" alt="Chip"/> 
+</div>

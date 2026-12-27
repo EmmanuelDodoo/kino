@@ -1321,7 +1321,7 @@ impl Database {
             i.media_id,
             i.poster,
             f.name,
-            snippet(media_fts, 1, '***', '***', '...', 16) as snippet,
+            snippet(media_fts, 1, '***', '***', '...', 48) as snippet,
             f.tags
             FROM media_fts f
             INNER JOIN media_fts_index i on f.rowid = i.rowid
@@ -1330,6 +1330,13 @@ impl Database {
             LIMIT {limit}",
             Status::Tombstone,
         );
+
+        // Fix FTS5 parsing. "sci-fi"/"ender's" should match now
+        let term = term
+            .split_whitespace()
+            .map(|word| format!("\"{}\"", word.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" ");
 
         let mut statement = self.prepare_cached(&sql)?;
 

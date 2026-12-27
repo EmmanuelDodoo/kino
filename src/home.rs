@@ -1,15 +1,13 @@
 use crate::theme::{self, Theme};
 use crate::{Element, Widget};
-use core::variants;
 use iced::{
     Length, Padding, Subscription, Task,
     alignment::{Horizontal, Vertical},
-    time::{Duration, Instant},
+    time::Instant,
     widget::{
-        self, bottom, button, center, column, container, grid, operation, pick_list, popover, row,
-        rule, scrollable, space, stack, text, text_editor, text_input,
+        self, bottom, button, center, column, container, grid, operation, row, rule, space, stack,
+        text, text_editor,
     },
-    window,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -21,11 +19,15 @@ mod draws;
 mod episode;
 mod movie;
 mod movies;
+mod new_wish;
 mod pages;
+mod search;
 mod season;
+mod selection;
 mod series;
-pub mod shared;
+mod shared;
 mod shows;
+mod toolbar;
 mod wishlist;
 
 use crate::app::{
@@ -36,21 +38,19 @@ use draws::*;
 use registry::models::{
     Audio, AudioId, Collection, CollectionId, CollectionView, Directory, DirectoryId, Episode,
     EpisodeId, Media, MediaType, Movie, MovieId, Season, SeasonId, Show, ShowId, SimpleCollection,
-    Subtitle, SubtitleId, VideoInfo, VideoInfoId, Wish, WishId, WishKind,
+    Subtitle, SubtitleId, VideoInfo, VideoInfoId, Wish, WishId,
     collection::{
         ItemId, Items,
         triggers::{self, Comparison, DeleteId, DeleteTrigger, InsertId, InsertTrigger, Logic},
     },
-    media, wish,
+    media,
 };
-use registry::{
-    filter::{self, Filter, SearchFilter},
-    sort::{Sort, SortKind},
-};
+use registry::{filter::Filter, sort::Sort};
 
 use crate::app::{FetchId, Message, WishMessage};
 use crate::config::{HomeAction, Layout};
-use crate::utils::{Scroll, empty, icons, icons::*, picklist_handle, scroll_to, tooltip, typo::*};
+use crate::utils::collection_add;
+use crate::utils::{Scroll, empty, icons, icons::*, scroll_to, scrollable, typo::*};
 
 use collection::{CollectionMessage, CollectionPage};
 use collections::{Collections, CollectionsMessage};
@@ -61,43 +61,18 @@ pub use movie::{MovieItem, MovieItemTask};
 use movie::{MoviePage, MoviePageMessage};
 use movies::{Movies, MoviesMessage};
 use pages::{Page, PageKind};
+pub use search::SearchView;
 pub use season::{SeasonItem, SeasonItemTask};
 use season::{SeasonPage, SeasonPageMessage};
 pub use series::{ShowItem, ShowItemTask};
 use series::{ShowPage, ShowPageMessage};
-use shared::{CollectionTask, CollectionThumbnail, Icon, SearchView, ThumbnailTaskKind};
+use shared::{CollectionTask, CollectionThumbnail, ThumbnailTaskKind};
 use shows::{TvShows, TvShowsMessage};
 use widgets::{marquee, modal, throbber};
 pub use wishlist::WishThumbnailTask;
 use wishlist::{WishThumbnail, Wishlist, WishlistMessage};
 
-const SIDE_ICON_SPACING: f32 = 8.0;
-
-#[derive(Debug, Clone)]
-pub enum FilterMessage {
-    Mode,
-    Clear,
-    ProgressKind(filter::ProgressKind),
-    ProgressComp,
-    RatingKind(filter::RatingKind),
-    RatingComp,
-    CommentsNum(String),
-    CommentsComp,
-    ReleaseYear(String),
-    ReleaseComp,
-    DurationHours(String),
-    DurationMinutes(String),
-    DurationComp,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub enum SortMessage {
-    AddSort(SortKind),
-    RemoveSort(SortKind),
-    ReverseSort(SortKind),
-    Clear,
-    ToggleReverse,
-}
+const SIDEBAR_WIDTH: f32 = 250.0;
 
 #[derive(Debug, Clone)]
 pub enum ConfigMessage {
@@ -155,7 +130,7 @@ impl CollectionConfig {
             Self {
                 id: Some(collection.id),
                 name: collection.name.clone(),
-                empty_name: collection.name.is_empty(),
+                empty_name: collection.name.trim().is_empty(),
                 description,
                 view: collection.view,
                 icon: Icon::new(collection.icon),
@@ -183,36 +158,32 @@ impl CollectionConfig {
             name_input,
         )
     }
-}
 
-#[derive(Debug)]
-pub struct SearchState {
-    items: Vec<SearchView>,
-    search: String,
-    last_edit: Option<Instant>,
-    filter: Option<SearchFilter>,
-    text_input: widget::Id,
-}
+    fn save_new(&mut self) -> (Collection, SimpleCollection, Task<Message>) {
+        let CollectionConfig {
+            name,
+            description,
+            icon,
+            view,
+            theme,
+            id: _unused1,
+            name_input: _unused2,
+            empty_name: _empty_name,
+        } = self.clone();
 
-#[derive(Debug, Clone)]
-pub enum SearchMessage {
-    Load,
-    Search(String),
-    Searching,
-    ClearFilter,
-}
+        let description = description.text();
+        let description = if description.is_empty() {
+            None
+        } else {
+            Some(description)
+        };
 
-#[derive(Debug, Clone)]
-pub struct CollectionAddState {
-    item: ItemId,
-    initial: HashSet<CollectionId>,
-    selected: HashSet<CollectionId>,
-}
+        let (new, query) = Collection::new(name, description, view, Some(icon.to_u32()), theme);
 
-#[derive(Debug, Clone)]
-pub enum CollectionAddMessage {
-    Toggle(bool, CollectionId),
-    Save,
+        let simple = SimpleCollection::from_collection(&new);
+
+        return (new, simple, Task::done(Message::Query(query)));
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -267,38 +238,11 @@ pub enum TriggerMessage {
 }
 
 #[derive(Debug, Clone)]
-pub enum SelectionMessage {
-    Select(ItemId),
-    Cancel,
-    Play,
-}
-
-#[derive(Debug, Clone)]
-pub enum WishViewMessage {
-    Name(String),
-    Kind(WishKindSelection),
-    Source(SourceSet),
-    Season(String),
-    Episode(String),
-    SourceId(String),
-    Save,
-}
-
-variants! {
-#[derive(Debug, Clone, Copy, PartialEq)]
-    pub enum WishKindSelection {
-        Movie,
-        Show,
-        Season,
-        Episode,
-    }
-}
-
-#[derive(Debug, Clone)]
 pub enum MovieEditMessage {
     Name(String),
     Overview(text_editor::Action),
     Rating(String),
+    Rate(u8),
     Video(VideoInfoId),
     Audio(AudioId),
     Subtitle(SubtitleId),
@@ -314,9 +258,6 @@ pub enum MovieEditMessage {
     Refetch,
     Remove,
     Archive(bool),
-    VideoExpanded(bool),
-    AudioExpanded(bool),
-    SubsExpanded(bool),
     DirExpanded(bool),
     PickPath,
     Path(Option<PathBuf>),
@@ -328,6 +269,7 @@ pub enum ShowEditMessage {
     Name(String),
     Overview(text_editor::Action),
     Rating(String),
+    Rate(u8),
     Directory(DirectoryId),
     Source(SourceSet),
     SourceId(String),
@@ -350,6 +292,7 @@ pub enum SeasonEditMessage {
     Name(String),
     Overview(text_editor::Action),
     Rating(String),
+    Rate(u8),
     SourceId(String),
     MarkWatched(bool),
     Poster(Option<PathBuf>),
@@ -367,6 +310,7 @@ pub enum EpisodeEditMessage {
     Name(String),
     Overview(text_editor::Action),
     Rating(String),
+    Rate(u8),
     Video(VideoInfoId),
     Audio(AudioId),
     Subtitle(SubtitleId),
@@ -378,113 +322,9 @@ pub enum EpisodeEditMessage {
     Refetch,
     Remove,
     Archive(bool),
-    VideoExpanded(bool),
-    AudioExpanded(bool),
-    SubsExpanded(bool),
     PickPath,
     Path(Option<PathBuf>),
     Save,
-}
-
-#[derive(Debug, Clone)]
-pub struct WishNewState {
-    id: Option<WishId>,
-    name: String,
-    season: String,
-    season_num: Option<u16>,
-    episode: String,
-    episode_num: Option<u16>,
-    pub kind: WishKindSelection,
-    pub name_input: widget::Id,
-    pub season_input: widget::Id,
-    pub episode_input: widget::Id,
-    pub source: SourceSet,
-    pub source_id: String,
-}
-
-impl WishNewState {
-    fn new(source: SourceSet) -> (Self, widget::Id) {
-        let name = widget::Id::unique();
-
-        (
-            Self {
-                id: None,
-                name: String::default(),
-                season: String::default(),
-                episode: String::default(),
-                season_num: None,
-                episode_num: None,
-                kind: WishKindSelection::Movie,
-                name_input: name.clone(),
-                season_input: widget::Id::unique(),
-                episode_input: widget::Id::unique(),
-                source,
-                source_id: String::default(),
-            },
-            name,
-        )
-    }
-
-    fn edit(wish: &Wish) -> (Self, widget::Id) {
-        let name_input = widget::Id::unique();
-
-        let source = SourceSet::from_str(&wish.source);
-        let (kind, season_num, episode_num) = match &wish.kind {
-            wish::WishKind::Movie { .. } => (WishKindSelection::Movie, None, None),
-            wish::WishKind::Show { .. } => (WishKindSelection::Show, None, None),
-            wish::WishKind::Season { number, .. } => {
-                (WishKindSelection::Season, Some(*number), None)
-            }
-            wish::WishKind::Episode { season, number, .. } => {
-                (WishKindSelection::Episode, Some(*season), Some(*number))
-            }
-        };
-
-        let season = season_num.map(|num| num.to_string()).unwrap_or_default();
-        let episode = episode_num.map(|num| num.to_string()).unwrap_or_default();
-
-        (
-            Self {
-                id: Some(wish.id),
-                name: wish.name.clone(),
-                season,
-                episode,
-                season_num,
-                episode_num,
-                kind,
-                name_input: name_input.clone(),
-                season_input: widget::Id::unique(),
-                episode_input: widget::Id::unique(),
-                source,
-                source_id: String::default(),
-            },
-            name_input,
-        )
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn season(&self) -> &str {
-        &self.season
-    }
-
-    pub fn episode(&self) -> &str {
-        &self.episode
-    }
-
-    pub fn invalid_name(&self) -> bool {
-        self.name.trim().is_empty()
-    }
-
-    pub fn invalid_episode(&self) -> bool {
-        self.episode_num.is_none() || self.episode.trim().is_empty()
-    }
-
-    pub fn invalid_season(&self) -> bool {
-        self.season_num.is_none() || self.season.trim().is_empty()
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -553,30 +393,6 @@ impl MovieEditState {
     fn set_expand(&mut self, bit: u8, value: bool) {
         let value = value as u8;
         self.expands = (self.expands & !(1 << bit)) | (value << bit);
-    }
-
-    pub fn expanded_video(&self) -> bool {
-        self.get_expand(2)
-    }
-
-    pub fn video_expand(&mut self, expand: bool) {
-        self.set_expand(2, expand);
-    }
-
-    pub fn expanded_audio(&self) -> bool {
-        self.get_expand(1)
-    }
-
-    pub fn audio_expand(&mut self, expand: bool) {
-        self.set_expand(1, expand);
-    }
-
-    pub fn expanded_subs(&self) -> bool {
-        self.get_expand(0)
-    }
-
-    pub fn subs_expand(&mut self, expand: bool) {
-        self.set_expand(0, expand);
     }
 
     pub fn expanded_dirs(&self) -> bool {
@@ -704,8 +520,6 @@ pub struct EpisodeEditState {
     poster: Option<PathBuf>,
     archive: bool,
 
-    // vas
-    expands: u8,
     path: PathBuf,
     dir: PathBuf,
 }
@@ -731,7 +545,6 @@ impl EpisodeEditState {
             watched: false,
             poster: None,
             archive: matches!(episode.status, media::Status::Archived),
-            expands: 7,
             dir,
             path,
         }
@@ -743,40 +556,6 @@ impl EpisodeEditState {
 
     pub fn invalid_name(&self) -> bool {
         self.name.trim().is_empty()
-    }
-
-    fn get_expand(&self, bit: u8) -> bool {
-        let value = (self.expands >> bit) & 1;
-        value != 0
-    }
-
-    fn set_expand(&mut self, bit: u8, value: bool) {
-        let value = value as u8;
-        self.expands = (self.expands & !(1 << bit)) | (value << bit);
-    }
-
-    pub fn expanded_video(&self) -> bool {
-        self.get_expand(2)
-    }
-
-    pub fn video_expand(&mut self, expand: bool) {
-        self.set_expand(2, expand);
-    }
-
-    pub fn expanded_audio(&self) -> bool {
-        self.get_expand(1)
-    }
-
-    pub fn audio_expand(&mut self, expand: bool) {
-        self.set_expand(1, expand);
-    }
-
-    pub fn expanded_subs(&self) -> bool {
-        self.get_expand(0)
-    }
-
-    pub fn subs_expand(&mut self, expand: bool) {
-        self.set_expand(0, expand);
     }
 }
 
@@ -802,8 +581,8 @@ pub enum ViewMessage {
 #[derive(Debug)]
 pub enum Modal {
     CollectionConfig(CollectionConfig),
-    Search(SearchState, Option<CollectionId>),
-    CollectionAdd(CollectionAddState),
+    Search(search::State),
+    CollectionAdd(collection_add::State),
     MovieEdit(Box<MovieEditState>),
     ShowEdit(Box<ShowEditState>),
     SeasonEdit(Box<SeasonEditState>),
@@ -828,14 +607,18 @@ pub enum Modal {
         dtriggers: Vec<(bool, DeleteTrigger, bool, String, String)>,
         removed_deletes: Vec<DeleteTrigger>,
     },
-    Selection(Vec<ItemId>),
-    WishNew(WishNewState),
+    Selection(selection::State),
+    NewWish(new_wish::State),
     WishDrawer(WishId),
 }
 
 impl Modal {
     fn is_selection(&self) -> bool {
         matches!(self, Self::Selection(_))
+    }
+
+    fn is_search(&self) -> bool {
+        matches!(self, Self::Search(_))
     }
 }
 
@@ -877,6 +660,13 @@ impl ModalState {
             .unwrap_or_default()
     }
 
+    fn is_search(&self) -> bool {
+        self.modal
+            .as_ref()
+            .map(|modal| modal.is_search())
+            .unwrap_or_default()
+    }
+
     fn take(&mut self) -> Option<Modal> {
         self.open = false;
         self.modal.take()
@@ -888,7 +678,7 @@ impl ModalState {
 }
 
 #[derive(Debug, Clone)]
-enum State {
+pub enum State {
     Loading,
     Recent {
         shows: Vec<ShowItem>,
@@ -946,10 +736,7 @@ enum State {
 
 #[derive(Debug, Clone)]
 pub enum HomeMessage {
-    ToggleSort,
-    ToggleFilter,
-    Filter(FilterMessage),
-    Sort(SortMessage),
+    Toolbar(toolbar::Message),
     Movies(MoviesMessage),
     Shows(TvShowsMessage),
     Collection(CollectionMessage),
@@ -961,16 +748,15 @@ pub enum HomeMessage {
     ShowPage(ShowPageMessage),
     SeasonPage(SeasonPageMessage),
     Settings,
-    Random,
     Back,
     Forward,
     CollectionConfig(ConfigMessage),
-    WishViewMessage(WishViewMessage),
+    NewWish(new_wish::Message),
     RemoveCollection,
     RemoveCollectionItems(CollectionId, Items),
-    SearchMessage(SearchMessage),
-    CollectionAdd(CollectionAddMessage),
-    Selection(SelectionMessage),
+    SearchMessage(search::Message),
+    CollectionAdd(collection_add::Message),
+    Selection(selection::Message),
     RemoveMedia,
     Refetch { id: ItemId, source: SourceSet },
     OpenView(ViewMessage),
@@ -979,9 +765,9 @@ pub enum HomeMessage {
     ModalToggled(bool),
     Play(ItemId),
     PlayCollection { id: CollectionId, items: Items },
-    ToggleLayout,
     Goto(PageKind),
     NewCollection,
+    NewCollectionAdd(String),
     None,
     Scroll(scrollable::Scroll),
     RefreshContent,
@@ -1000,7 +786,12 @@ pub enum HomeMessage {
     GotoSeason(ShowId, u16),
     ScanShow(ShowId),
     ScanSeason(SeasonId),
-    SortsPopover,
+}
+
+impl From<collection_add::Message> for HomeMessage {
+    fn from(value: collection_add::Message) -> Self {
+        HomeMessage::CollectionAdd(value)
+    }
 }
 
 pub struct Home {
@@ -1015,13 +806,7 @@ pub struct Home {
 
     directories: Vec<Directory>,
 
-    layout: Layout,
-    sort: Sort,
-    filters: Filter,
-
-    show_sorts: bool,
-    show_filters: bool,
-    sorts_popover: bool,
+    toolbar: toolbar::State,
 
     modal: ModalState,
 
@@ -1033,7 +818,7 @@ pub struct Home {
 
     focused: Option<ItemId>,
 
-    pub command: bool,
+    command: bool,
 }
 
 impl Home {
@@ -1079,13 +864,8 @@ impl Home {
             current_page: Some(PageKind::Home),
             pages: [(PageKind::Home, Page::Home)].into(),
 
-            layout,
-            sort,
-            filters,
+            toolbar: toolbar::State::new(layout, filters, sort),
 
-            show_sorts: false,
-            show_filters: false,
-            sorts_popover: false,
             state: State::Loading,
             scroll: Scroll::new(),
             collections: Vec::default(),
@@ -1279,6 +1059,10 @@ impl Home {
                     .unwrap_or_default()
             }
             HomeMessage::OpenView(view) => {
+                if self.modal.is_selection() {
+                    return Task::none();
+                }
+
                 self.unfocus(now);
                 let (modal, msg) = match view {
                     ViewMessage::CollectionConfig => {
@@ -1357,12 +1141,7 @@ impl Home {
                         (view, self.update_page_scroll())
                     }
                     ViewMessage::Add(item) => {
-                        let state = CollectionAddState {
-                            item,
-                            selected: HashSet::new(),
-                            initial: HashSet::new(),
-                        };
-                        let view = Modal::CollectionAdd(state);
+                        let view = Modal::CollectionAdd(collection_add::State::new(item));
 
                         (view, Task::done(Message::FetchMembershipIds(item)))
                     }
@@ -1394,12 +1173,12 @@ impl Home {
                                     return Task::none();
                                 };
 
-                                WishNewState::edit(wish)
+                                new_wish::State::edit(wish)
                             }
-                            None => WishNewState::new(default_source),
+                            None => new_wish::State::new(default_source),
                         };
 
-                        let view = Modal::WishNew(view);
+                        let view = Modal::NewWish(view);
 
                         (
                             view,
@@ -1490,7 +1269,7 @@ impl Home {
 
                 match csg {
                     ConfigMessage::Name(name) => {
-                        config.empty_name = name.is_empty();
+                        config.empty_name = name.trim().is_empty();
                         config.name = name;
                     }
                     ConfigMessage::Description(action) => {
@@ -1532,37 +1311,11 @@ impl Home {
                         return Task::batch([Task::done(Message::Query(query)), close_modal]);
                     }
                     ConfigMessage::Save => {
-                        if config.empty_name {
-                            let focus = operation::focus(config.name_input.clone());
-                            return focus;
-                        }
-
-                        let CollectionConfig {
-                            name,
-                            description,
-                            icon,
-                            view,
-                            theme,
-                            id: _unused1,
-                            name_input: _unused2,
-                            empty_name: _empty_name,
-                        } = config.clone();
-
-                        let description = description.text();
-                        let description = if description.is_empty() {
-                            None
-                        } else {
-                            Some(description)
-                        };
-
-                        let (new, query) =
-                            Collection::new(name, description, view, Some(icon.to_u32()), theme);
-
-                        let new_id = new.id;
-                        let simple = SimpleCollection::from_collection(&new);
+                        let (new, simple, task) = config.save_new();
                         self.collections.push(simple);
                         sort_collections(&mut self.collections);
 
+                        let new_id = new.id;
                         let close_view = self.close_view(true, now);
 
                         let collection = self.fetched_collection(
@@ -1594,186 +1347,45 @@ impl Home {
                             tasks.map(|csg| Message::Home(HomeMessage::Collection(csg)))
                         };
 
-                        return Task::batch([
-                            Task::done(Message::Query(query)),
-                            msg,
-                            close_view,
-                            collection,
-                        ]);
+                        return Task::batch([task, msg, close_view, collection]);
                     }
                 }
 
                 Task::none()
             }
-            HomeMessage::WishViewMessage(wsg) => {
-                let Some(Modal::WishNew(state)) = self.modal.as_mut() else {
+            HomeMessage::NewCollectionAdd(name) => {
+                let (mut config, _) = CollectionConfig::new();
+                config.name = name;
+
+                let (_, simple, task) = config.save_new();
+                self.collections.push(simple.clone());
+                sort_collections(&mut self.collections);
+
+                if let Some(Modal::CollectionAdd(state)) = self.modal.as_mut() {
+                    state.push(simple);
+                }
+
+                task
+            }
+            HomeMessage::NewWish(wsg) => {
+                let Some(Modal::NewWish(state)) = self.modal.as_mut() else {
                     return Task::none();
                 };
 
-                match wsg {
-                    WishViewMessage::Name(name) => {
-                        state.name = name;
-                        Task::none()
-                    }
-                    WishViewMessage::Kind(kind) => {
-                        state.kind = kind;
-                        Task::none()
-                    }
-                    WishViewMessage::Source(source) => {
-                        state.source = source;
-                        Task::none()
-                    }
-                    WishViewMessage::SourceId(id) => {
-                        state.source_id = id;
-                        Task::none()
-                    }
-                    WishViewMessage::Season(season) => {
-                        state.season = season;
-                        let value = state.season.trim();
+                let edit = match &self.state {
+                    State::Wishlist(list) => list
+                        .iter()
+                        .find(|wish| Some(wish.item.id) == state.id)
+                        .map(|wish| wish.item.as_ref()),
+                    _ => None,
+                };
 
-                        match value.parse::<u16>() {
-                            Ok(value) => {
-                                state.season_num = Some(value);
-                                Task::none()
-                            }
-                            Err(error) => {
-                                state.season_num = None;
-                                let focus = operation::focus(state.season_input.clone());
-                                let msg = Message::error(error, true).tasked();
+                let (task, close_modal) = state.update(wsg, edit);
 
-                                Task::batch([focus, msg])
-                            }
-                        }
-                    }
-                    WishViewMessage::Episode(episode) => {
-                        state.episode = episode;
-                        let value = state.episode.trim();
-
-                        match value.parse::<u16>() {
-                            Ok(value) => {
-                                state.episode_num = Some(value);
-                                Task::none()
-                            }
-                            Err(error) => {
-                                state.episode_num = None;
-                                let focus = operation::focus(state.episode_input.clone());
-                                let msg = Message::error(error, true).tasked();
-
-                                Task::batch([focus, msg])
-                            }
-                        }
-                    }
-                    WishViewMessage::Save => {
-                        let wish_kind = || match state.kind {
-                            WishKindSelection::Movie => Ok(WishKind::movie()),
-                            WishKindSelection::Show => Ok(WishKind::show()),
-                            WishKindSelection::Season => {
-                                let Some(season) = state.season_num else {
-                                    let msg =
-                                        Message::error("Invalid season number", false).tasked();
-                                    let focus = operation::focus(state.season_input.clone());
-
-                                    return Err(Task::batch([focus, msg]));
-                                };
-
-                                Ok(WishKind::season(season))
-                            }
-                            WishKindSelection::Episode => {
-                                let Some(season) = state.season_num else {
-                                    let msg =
-                                        Message::error("Invalid season number", false).tasked();
-                                    let focus = operation::focus(state.season_input.clone());
-
-                                    return Err(Task::batch([focus, msg]));
-                                };
-
-                                let Some(episode) = state.episode_num else {
-                                    let msg =
-                                        Message::error("Invalid episode number", false).tasked();
-                                    let focus = operation::focus(state.episode_input.clone());
-
-                                    return Err(Task::batch([focus, msg]));
-                                };
-
-                                Ok(WishKind::episode(season, episode))
-                            }
-                        };
-
-                        match state.id {
-                            Some(id) => {
-                                let State::Wishlist(wishlist) = &self.state else {
-                                    return Task::none();
-                                };
-
-                                let Some(wish) = wishlist
-                                    .iter()
-                                    .find(|wish| wish.item.id == id)
-                                    .map(|wish| wish.item.as_ref())
-                                else {
-                                    return Task::none();
-                                };
-
-                                if state.invalid_name() {
-                                    let msg = Message::error("Invalid name", false).tasked();
-                                    let focus = operation::focus(state.name_input.clone());
-
-                                    return Task::batch([focus, msg]);
-                                }
-
-                                let kind = match wish_kind() {
-                                    Ok(kind) => kind,
-                                    Err(error) => {
-                                        return error;
-                                    }
-                                };
-
-                                let prev_source = (state.source.to_str() != wish.source)
-                                    .then(|| SourceSet::from_str(&wish.source));
-
-                                let source_id = state.source.source_id(&state.source_id);
-
-                                let msg = Message::Wish(WishMessage::Update {
-                                    wish: id,
-                                    name: state.name().to_owned(),
-                                    kind,
-                                    source: state.source,
-                                    prev_source,
-                                    source_id,
-                                })
-                                .tasked();
-
-                                Task::batch([msg, self.close_modal()])
-                            }
-                            None => {
-                                if state.invalid_name() {
-                                    let msg = Message::error("Invalid name", false).tasked();
-                                    let focus = operation::focus(state.name_input.clone());
-
-                                    return Task::batch([focus, msg]);
-                                }
-
-                                let kind = match wish_kind() {
-                                    Ok(kind) => kind,
-                                    Err(error) => {
-                                        return error;
-                                    }
-                                };
-
-                                let source = state.source;
-                                let source_id = state.source.source_id(&state.source_id);
-                                let wish = Message::Wish(WishMessage::New {
-                                    name: state.name.clone(),
-                                    source,
-                                    kind,
-                                    source_id,
-                                })
-                                .tasked();
-                                let close = self.close_modal();
-
-                                Task::batch([close, wish])
-                            }
-                        }
-                    }
+                if close_modal {
+                    Task::batch([task, self.close_modal()])
+                } else {
+                    task
                 }
             }
             HomeMessage::MovieEdit(msg) => {
@@ -1809,17 +1421,11 @@ impl Home {
                     MovieEditMessage::Rating(rating) => {
                         state.ratings = rating;
                     }
+                    MovieEditMessage::Rate(rating) => {
+                        state.ratings = rating.to_string();
+                    }
                     MovieEditMessage::MarkWatched(watched) => {
                         state.watched = watched;
-                    }
-                    MovieEditMessage::VideoExpanded(expanded) => {
-                        state.video_expand(expanded);
-                    }
-                    MovieEditMessage::AudioExpanded(expanded) => {
-                        state.audio_expand(expanded);
-                    }
-                    MovieEditMessage::SubsExpanded(expanded) => {
-                        state.subs_expand(expanded);
                     }
                     MovieEditMessage::DirExpanded(expanded) => {
                         state.dirs_expand(expanded);
@@ -2031,6 +1637,9 @@ impl Home {
                     ShowEditMessage::Rating(rating) => {
                         state.ratings = rating;
                     }
+                    ShowEditMessage::Rate(rating) => {
+                        state.ratings = rating.to_string();
+                    }
                     ShowEditMessage::Directory(id) => {
                         state.dir = id;
                     }
@@ -2218,6 +1827,9 @@ impl Home {
                     SeasonEditMessage::Rating(rating) => {
                         state.ratings = rating;
                     }
+                    SeasonEditMessage::Rate(rating) => {
+                        state.ratings = rating.to_string();
+                    }
                     SeasonEditMessage::MarkWatched(watched) => {
                         state.watched = watched;
                     }
@@ -2375,20 +1987,14 @@ impl Home {
                     EpisodeEditMessage::Rating(rating) => {
                         state.ratings = rating;
                     }
+                    EpisodeEditMessage::Rate(rating) => {
+                        state.ratings = rating.to_string();
+                    }
                     EpisodeEditMessage::MarkWatched(watched) => {
                         state.watched = watched;
                     }
                     EpisodeEditMessage::Archive(archive) => {
                         state.archive = archive;
-                    }
-                    EpisodeEditMessage::VideoExpanded(expanded) => {
-                        state.video_expand(expanded);
-                    }
-                    EpisodeEditMessage::AudioExpanded(expanded) => {
-                        state.audio_expand(expanded);
-                    }
-                    EpisodeEditMessage::SubsExpanded(expanded) => {
-                        state.subs_expand(expanded);
                     }
                     EpisodeEditMessage::Refetch => {
                         let State::Episode { episode, .. } = &self.state else {
@@ -2569,301 +2175,42 @@ impl Home {
                 Task::batch([remove, self.content_refresh()])
             }
             HomeMessage::SearchMessage(ssg) => {
-                let Some(Modal::Search(state, _)) = self.modal.as_mut() else {
+                let Some(Modal::Search(state)) = self.modal.as_mut() else {
                     return Task::none();
                 };
 
-                match ssg {
-                    SearchMessage::Search(mut search) => {
-                        state.last_edit = Some(now);
-
-                        let filter = search.find(":").and_then(|pos| {
-                            SearchFilter::new(&search[0..pos]).map(|filter| (pos, filter))
-                        });
-
-                        match filter {
-                            Some((pos, filter)) => {
-                                search.replace_range(0..=pos, "");
-                                state.filter = Some(filter);
-                                state.search = search;
-
-                                operation::focus(state.text_input.clone())
-                            }
-                            None => match state.filter {
-                                Some(filter) if search.is_empty() && state.search.is_empty() => {
-                                    state.filter = None;
-
-                                    state.search = filter.to_str().to_owned();
-
-                                    operation::focus(state.text_input.clone()).chain(
-                                        operation::text_input::move_cursor_to_end(
-                                            state.text_input.clone(),
-                                        ),
-                                    )
-                                }
-                                _ => {
-                                    state.search = search;
-
-                                    Task::none()
-                                }
-                            },
-                        }
-                    }
-                    SearchMessage::ClearFilter => {
-                        state.filter = None;
-
-                        let focus = operation::focus(state.text_input.clone()).chain(
-                            operation::text_input::move_cursor_to_end(state.text_input.clone()),
-                        );
-
-                        Task::batch([self.load(), focus])
-                    }
-                    SearchMessage::Load => self.load(),
-                    SearchMessage::Searching => {
-                        if state
-                            .last_edit
-                            .map(|last_edit| {
-                                now.duration_since(last_edit) < Duration::from_millis(500)
-                            })
-                            .unwrap_or_default()
-                        {
-                            return Task::none();
-                        }
-
-                        if state.last_edit.is_none() {
-                            return Task::none();
-                        }
-
-                        self.load()
-                    }
-                }
+                state.update(ssg, now)
             }
-            HomeMessage::CollectionAdd(csg) => {
+            HomeMessage::CollectionAdd(msg) => {
                 let Some(Modal::CollectionAdd(state)) = self.modal.as_mut() else {
                     return Task::none();
                 };
 
-                match csg {
-                    CollectionAddMessage::Toggle(selected, id) => {
-                        if selected {
-                            state.selected.remove(&id);
-                        } else {
-                            state.selected.insert(id);
-                        }
-
-                        Task::none()
-                    }
-                    CollectionAddMessage::Save => {
-                        let mut new = state
-                            .selected
-                            .iter()
-                            .filter_map(|collection| {
-                                (!state.initial.contains(collection)).then_some((*collection, true))
-                            })
-                            .collect::<Vec<_>>();
-
-                        let remove = state.initial.iter().filter_map(|init| {
-                            let selected = state.selected.contains(init);
-                            if !selected {
-                                Some((*init, false))
-                            } else {
-                                None
-                            }
-                        });
-
-                        new.extend(remove);
-
-                        Task::batch([
-                            Task::done(Message::ToggleMembership {
-                                item: state.item,
-                                collections: new,
-                            }),
-                            self.close_modal(),
-                        ])
-                    }
-                }
+                state
+                    .update(msg)
+                    .map(|msg| Task::batch([Task::done(msg), self.close_modal()]))
+                    .unwrap_or_default()
             }
-            HomeMessage::Selection(ssg) => {
-                let Some(Modal::Selection(selected)) = self.modal.as_mut() else {
+            HomeMessage::Selection(msg) => {
+                let Some(Modal::Selection(state)) = self.modal.as_mut() else {
                     return Task::none();
                 };
 
-                match ssg {
-                    SelectionMessage::Select(item) => {
-                        let new = !selected.contains(&item);
+                match state.update(msg, &mut self.state) {
+                    Some((play, task)) => {
+                        if play {
+                            self.modal.close();
 
-                        match (item, &mut self.state) {
-                            (ItemId::Movie(id), State::Recent { movies, .. })
-                            | (ItemId::Movie(id), State::Movies(movies))
-                            | (ItemId::Movie(id), State::Collection { movies, .. })
-                            | (ItemId::Movie(id), State::Directory { movies, .. }) => {
-                                if let Some(media) =
-                                    movies.iter_mut().find(|item| item.item.id == id)
-                                {
-                                    let archived =
-                                        matches!(media.item.status, media::Status::Archived);
+                            self.command = false;
 
-                                    if !archived {
-                                        if new {
-                                            selected.push(item);
-                                        } else {
-                                            selected.retain(|selected| *selected != item);
-                                        }
-
-                                        media.selected = new;
-                                    }
-                                }
-                            }
-                            (ItemId::Show(id), State::Recent { shows, .. })
-                            | (ItemId::Show(id), State::Shows(shows))
-                            | (ItemId::Show(id), State::Collection { shows, .. })
-                            | (ItemId::Show(id), State::Directory { shows, .. }) => {
-                                if let Some(media) =
-                                    shows.iter_mut().find(|item| item.item.id == id)
-                                {
-                                    let archived =
-                                        matches!(media.item.status, media::Status::Archived);
-
-                                    if !archived {
-                                        if new {
-                                            selected.push(item);
-                                        } else {
-                                            selected.retain(|selected| *selected != item);
-                                        }
-
-                                        media.selected = new;
-                                    }
-                                }
-                            }
-                            (ItemId::Season(id), State::Show { seasons, .. })
-                            | (ItemId::Season(id), State::Collection { seasons, .. }) => {
-                                if let Some(media) =
-                                    seasons.iter_mut().find(|item| item.item.id == id)
-                                {
-                                    let archived =
-                                        matches!(media.item.status, media::Status::Archived);
-
-                                    if !archived {
-                                        if new {
-                                            selected.push(item);
-                                        } else {
-                                            selected.retain(|selected| *selected != item);
-                                        }
-
-                                        media.selected = new;
-                                    }
-                                }
-                            }
-                            (ItemId::Episode(id), State::Season { episodes, .. })
-                            | (ItemId::Episode(id), State::Collection { episodes, .. }) => {
-                                if let Some(media) =
-                                    episodes.iter_mut().find(|item| item.item.id == id)
-                                {
-                                    let archived =
-                                        matches!(media.item.status, media::Status::Archived);
-
-                                    if !archived {
-                                        if new {
-                                            selected.push(item);
-                                        } else {
-                                            selected.retain(|selected| *selected != item);
-                                        }
-
-                                        media.selected = new;
-                                    }
-                                }
-                            }
-                            (_, State::Loading)
-                            | (_, State::Recent { .. })
-                            | (_, State::Shows(_))
-                            | (_, State::Movies(_))
-                            | (_, State::Collections(_))
-                            | (_, State::Wishlist(_))
-                            | (_, State::Movie { .. })
-                            | (_, State::Show { .. })
-                            | (_, State::Season { .. })
-                            | (_, State::Episode { .. })
-                            | (_, State::Directory { .. }) => {}
+                            Task::batch([task, self.close_view(true, now)])
+                        } else {
+                            self.close_modal()
                         }
-
+                    }
+                    None => {
+                        //
                         self.update_page_scroll()
-                    }
-                    SelectionMessage::Cancel => {
-                        match &mut self.state {
-                            State::Loading
-                            | State::Collections(_)
-                            | State::Wishlist(_)
-                            | State::Movie { .. }
-                            | State::Episode { .. } => {}
-                            State::Recent { movies, shows } => {
-                                for media in movies {
-                                    media.selected = false;
-                                }
-                                for media in shows {
-                                    media.selected = false;
-                                }
-                            }
-                            State::Movies(movies) => {
-                                for media in movies {
-                                    media.selected = false;
-                                }
-                            }
-                            State::Shows(shows) => {
-                                for media in shows {
-                                    media.selected = false;
-                                }
-                            }
-                            State::Show { seasons, .. } => {
-                                for media in seasons {
-                                    media.selected = false;
-                                }
-                            }
-                            State::Season { episodes, .. } => {
-                                for media in episodes {
-                                    media.selected = false;
-                                }
-                            }
-                            State::Collection {
-                                movies,
-                                shows,
-                                seasons,
-                                episodes,
-                                ..
-                            } => {
-                                for media in movies {
-                                    media.selected = false;
-                                }
-                                for media in shows {
-                                    media.selected = false;
-                                }
-                                for media in seasons {
-                                    media.selected = false;
-                                }
-
-                                for media in episodes {
-                                    media.selected = false;
-                                }
-                            }
-                            State::Directory { movies, shows, .. } => {
-                                for media in movies {
-                                    media.selected = false;
-                                }
-                                for media in shows {
-                                    media.selected = false;
-                                }
-                            }
-                        }
-
-                        self.close_modal()
-                    }
-                    SelectionMessage::Play => {
-                        let play = selected.to_vec();
-                        let play = Message::PlayItems(play).tasked();
-                        self.modal.close();
-
-                        self.command = false;
-
-                        Task::batch([play, self.close_view(true, now)])
                     }
                 }
             }
@@ -2889,6 +2236,8 @@ impl Home {
                 let Some(Modal::RemoveWish { id, .. }) = self.modal.as_mut() else {
                     return Task::none();
                 };
+
+                self.command = false;
 
                 let msg = Message::Wish(WishMessage::Delete(*id)).tasked();
 
@@ -3918,188 +3267,12 @@ impl Home {
             }
             HomeMessage::Back => self.back(now, false),
             HomeMessage::Forward => self.forward(now),
-            HomeMessage::ToggleLayout => self.layout_toggle(),
-            HomeMessage::Sort(ssg) => {
-                match ssg {
-                    SortMessage::AddSort(kind) => self.sort.push(kind),
-                    SortMessage::RemoveSort(kind) => self.sort.remove(kind),
-                    SortMessage::ReverseSort(kind) => self.sort.reverse_kind(kind),
-                    SortMessage::Clear => self.sort.clear(),
-                    SortMessage::ToggleReverse => self.sort.reverse(),
+            HomeMessage::Toolbar(tsg) => {
+                //
+                match self.toolbar.update(tsg) {
+                    Some(task) => Task::batch([task, self.content_refresh()]),
+                    None => Task::none(),
                 }
-
-                self.content_refresh()
-            }
-            HomeMessage::ToggleSort => {
-                self.show_sorts = !self.show_sorts;
-                if !self.show_sorts {
-                    self.sorts_popover = false;
-                }
-                Task::none()
-            }
-            HomeMessage::ToggleFilter => {
-                self.show_filters = !self.show_filters;
-                Task::none()
-            }
-            HomeMessage::SortsPopover => {
-                if self.show_sorts {
-                    self.sorts_popover = !self.sorts_popover;
-                }
-
-                Task::none()
-            }
-            HomeMessage::Filter(fsg) => {
-                match fsg {
-                    FilterMessage::Mode => self.filters.mode.toggle(),
-                    FilterMessage::ProgressKind(kind) => {
-                        self.filters.progress.kind = kind;
-                    }
-                    FilterMessage::ProgressComp => {
-                        self.filters.progress.comp.toggle();
-                    }
-                    FilterMessage::RatingKind(kind) => {
-                        self.filters.rating.kind = kind;
-                    }
-                    FilterMessage::RatingComp => {
-                        self.filters.rating.comp.toggle();
-                    }
-                    FilterMessage::CommentsNum(number) => {
-                        let number = number.trim();
-                        if number.is_empty() {
-                            self.filters.comments = None;
-                            return self.content_refresh();
-                        }
-
-                        let Ok(number) = number.parse::<u32>() else {
-                            let msg = Message::error(format!("Invalid input: {number}"), true);
-                            return Task::done(msg);
-                        };
-
-                        match self.filters.comments.as_mut() {
-                            Some(comments) => {
-                                comments.number = number;
-                            }
-                            None => {
-                                self.filters.comments = Some(filter::Comments {
-                                    number,
-                                    comp: filter::Comp::default(),
-                                })
-                            }
-                        }
-                    }
-                    FilterMessage::CommentsComp => {
-                        if let Some(comments) = self.filters.comments.as_mut() {
-                            comments.comp.toggle();
-                        }
-                    }
-                    FilterMessage::DurationMinutes(minutes) => {
-                        let minutes = minutes.trim();
-
-                        if minutes.is_empty() {
-                            if let Some(duration) = self.filters.duration.as_mut() {
-                                duration.secs = (duration.secs / 3600) * 3600;
-                                if duration.secs == 0 {
-                                    self.filters.duration = None;
-                                }
-                            }
-
-                            return self.content_refresh();
-                        }
-
-                        let Ok(minutes) = minutes.parse::<u64>() else {
-                            let msg = Message::error(format!("Invalid input: {minutes}"), true);
-                            return Task::done(msg);
-                        };
-
-                        let secs = minutes * 60;
-
-                        match self.filters.duration.as_mut() {
-                            Some(duration) => {
-                                let hours = (duration.secs / 3600) * 3600;
-
-                                duration.secs = hours + secs;
-                            }
-                            None => {
-                                self.filters.duration = Some(filter::Duration {
-                                    secs,
-                                    comp: filter::Comp::default(),
-                                });
-                            }
-                        }
-                    }
-                    FilterMessage::DurationHours(hours) => {
-                        let hours = hours.trim();
-
-                        if hours.is_empty() {
-                            if let Some(duration) = self.filters.duration.as_mut() {
-                                duration.secs %= 3600;
-                                if duration.secs == 0 {
-                                    self.filters.duration = None;
-                                }
-                            }
-
-                            return self.content_refresh();
-                        }
-
-                        let Ok(hours) = hours.parse::<u64>() else {
-                            let msg = Message::error(format!("Invalid input: {hours}"), true);
-                            return Task::done(msg);
-                        };
-
-                        let secs = hours * 3600;
-
-                        match self.filters.duration.as_mut() {
-                            Some(duration) => {
-                                let minutes = duration.secs % 3600;
-                                duration.secs = secs + minutes;
-                            }
-                            None => {
-                                self.filters.duration = Some(filter::Duration {
-                                    secs,
-                                    comp: filter::Comp::default(),
-                                });
-                            }
-                        }
-                    }
-                    FilterMessage::DurationComp => {
-                        if let Some(duration) = self.filters.duration.as_mut() {
-                            duration.comp.toggle();
-                        }
-                    }
-                    FilterMessage::ReleaseYear(year) => {
-                        let year = year.trim();
-
-                        if year.is_empty() {
-                            self.filters.release = None;
-                            return self.content_refresh();
-                        }
-
-                        let Ok(year) = year.parse::<i32>().map(|value| value.max(0)) else {
-                            let msg = Message::error(format!("Invalid input: {year}"), true);
-                            return Task::done(msg);
-                        };
-
-                        match self.filters.release.as_mut() {
-                            Some(release) => release.year = year,
-                            None => {
-                                self.filters.release = Some(filter::Release {
-                                    year,
-                                    comp: filter::Comp::default(),
-                                })
-                            }
-                        }
-                    }
-                    FilterMessage::ReleaseComp => {
-                        if let Some(release) = self.filters.release.as_mut() {
-                            release.comp.toggle();
-                        }
-                    }
-                    FilterMessage::Clear => {
-                        self.filters.clear();
-                    }
-                }
-
-                self.content_refresh()
             }
             HomeMessage::NewCollection => {
                 let (config, name_input) = CollectionConfig::new();
@@ -4110,17 +3283,16 @@ impl Home {
 
                 Task::batch([focus, self.update_page_scroll()])
             }
-            HomeMessage::Random => Task::done(Message::Random),
             HomeMessage::RefreshContent => self.content_refresh(),
             HomeMessage::Play(item) => {
                 if self.modal.is_selection() {
-                    Message::Home(HomeMessage::Selection(SelectionMessage::Select(item))).tasked()
+                    Message::Home(HomeMessage::Selection(selection::Message::Select(item))).tasked()
                 } else if self.command {
                     let selection =
                         Message::Home(HomeMessage::OpenView(ViewMessage::Selection)).tasked();
 
                     let selected =
-                        Message::Home(HomeMessage::Selection(SelectionMessage::Select(item)))
+                        Message::Home(HomeMessage::Selection(selection::Message::Select(item)))
                             .tasked();
 
                     selection.chain(selected)
@@ -4415,20 +3587,14 @@ impl Home {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let searching = match self.modal.as_ref() {
-            Some(Modal::Search(state, _)) => state.last_edit.is_some(),
-            _ => false,
-        };
-        if searching {
-            window::frames()
-                .map(|_| Message::Home(HomeMessage::SearchMessage(SearchMessage::Searching)))
-        } else {
-            Subscription::none()
+        match self.modal.as_ref() {
+            Some(Modal::Search(state)) => state.subscription(),
+            _ => Subscription::none(),
         }
     }
 
     pub fn layout(&mut self, layout: Layout) {
-        self.layout = layout;
+        self.toolbar.layout(layout);
     }
 
     pub fn recents_limit(&mut self, recent_limit: Option<i32>) {
@@ -4458,45 +3624,51 @@ impl Home {
             .and_then(|kind| self.pages.get_mut(kind))
     }
 
+    fn sidebar_collections(&self, current: Option<PageKind>) -> Vec<Element<'_, HomeMessage>> {
+        fn row<'a>(c: &'a SimpleCollection, current: Option<PageKind>) -> Element<'a, HomeMessage> {
+            icon_button(
+                Icon::new(c.icon).unicode(),
+                &c.name,
+                HomeMessage::Goto(PageKind::Collection(c.id)),
+                current
+                    .map(|kind| kind.is_collection(&c.id))
+                    .unwrap_or_default(),
+            )
+            .boxed()
+        }
+
+        fn label(value: &str) -> Element<'_, HomeMessage> {
+            container(sized_medium(value, H8).style(theme::text::accent))
+                .padding(Padding::ZERO.left(10).top(8))
+                .boxed()
+        }
+
+        let (pinned, shown): (Vec<_>, Vec<_>) = self
+            .collections
+            .iter()
+            .filter(|c| matches!(c.view, CollectionView::Pinned | CollectionView::Shown))
+            .partition(|c| matches!(c.view, CollectionView::Pinned));
+
+        let mut res = Vec::new();
+
+        if !pinned.is_empty() {
+            res.push(label("PINNED"));
+            res.extend(pinned.into_iter().map(|c| row(c, current)));
+        }
+
+        if !shown.is_empty() {
+            res.push(label("COLLECTIONS"));
+        }
+
+        res.extend(shown.into_iter().map(|c| row(c, current)));
+
+        res
+    }
+
     fn side_no_dirs(&self) -> impl Widget<HomeMessage> {
         let current = self.current_page().map(|page| page.kind());
 
-        let collections = self
-            .collections
-            .iter()
-            .filter_map(|collection| match collection.view {
-                CollectionView::Pinned => {
-                    let unicode = Icon::new(collection.icon).unicode();
-                    let content = icon_button(
-                        unicode,
-                        &collection.name,
-                        HomeMessage::Goto(PageKind::Collection(collection.id)),
-                        current
-                            .map(|kind| kind.is_collection(&collection.id))
-                            .unwrap_or_default(),
-                        Some(view_unicode(collection.view)),
-                    )
-                    .boxed();
-
-                    Some(content)
-                }
-                CollectionView::Shown => {
-                    let unicode = Icon::new(collection.icon).unicode();
-                    let content = icon_button(
-                        unicode,
-                        &collection.name,
-                        HomeMessage::Goto(PageKind::Collection(collection.id)),
-                        current
-                            .map(|kind| kind.is_collection(&collection.id))
-                            .unwrap_or_default(),
-                        None,
-                    )
-                    .boxed();
-
-                    Some(content)
-                }
-                CollectionView::Hidden => None,
-            });
+        let collections = self.sidebar_collections(current);
 
         let collections = column!(
             icon_button(
@@ -4504,21 +3676,18 @@ impl Home {
                 "Home",
                 HomeMessage::Goto(PageKind::Home),
                 current.map(PageKind::is_home).unwrap_or_default(),
-                None,
             ),
             icon_button(
                 icons::MOVIE,
                 "Movies",
                 HomeMessage::Goto(Page::goto_movies()),
                 current.map(PageKind::is_movies).unwrap_or_default(),
-                None,
             ),
             icon_button(
                 icons::SHOW,
                 "Shows",
                 HomeMessage::Goto(Page::goto_shows()),
                 current.map(PageKind::is_shows).unwrap_or_default(),
-                None,
             ),
         )
         .extend(collections)
@@ -4528,13 +3697,13 @@ impl Home {
                 "New collection",
                 HomeMessage::NewCollection,
                 false,
-                None,
             )
             .boxed(),
         )
         .spacing(16.0)
         .width(Length::Fill);
         let collections = scrollable(collections)
+            .spacing(2)
             .width(Length::Fill)
             .height(Length::Fill);
 
@@ -4546,7 +3715,6 @@ impl Home {
                 self.current_page()
                     .map(Page::is_wishlist)
                     .unwrap_or_default(),
-                None
             ),
             icon_button(
                 icons::LIBRARY,
@@ -4555,15 +3723,8 @@ impl Home {
                 self.current_page()
                     .map(Page::is_collections)
                     .unwrap_or_default(),
-                None
             ),
-            icon_button(
-                icons::SETTINGS,
-                "Settings",
-                HomeMessage::Settings,
-                false,
-                None
-            )
+            icon_button(icons::SETTINGS, "Settings", HomeMessage::Settings, false,)
         )
         .spacing(12.0);
 
@@ -4578,72 +3739,50 @@ impl Home {
     fn side_dirs(&self) -> impl Widget<HomeMessage> {
         let current = self.current_page().map(|page| page.kind());
 
-        let collections = self
-            .collections
-            .iter()
-            .filter_map(|collection| match collection.view {
-                CollectionView::Pinned => {
-                    let unicode = Icon::new(collection.icon).unicode();
-                    let content = icon_button(
-                        unicode,
-                        &collection.name,
-                        HomeMessage::Goto(PageKind::Collection(collection.id)),
-                        current
-                            .map(|kind| kind.is_collection(&collection.id))
-                            .unwrap_or_default(),
-                        Some(view_unicode(collection.view)),
-                    );
+        let collections = self.sidebar_collections(current);
 
-                    Some(content)
-                }
-                CollectionView::Shown => {
-                    let unicode = Icon::new(collection.icon).unicode();
-                    let content = icon_button(
-                        unicode,
-                        &collection.name,
-                        HomeMessage::Goto(PageKind::Collection(collection.id)),
-                        current
-                            .map(|kind| kind.is_collection(&collection.id))
-                            .unwrap_or_default(),
-                        None,
-                    );
+        let directories = {
+            let dirs = std::iter::once(
+                container(sized_medium("DIRECTORIES", H8).style(theme::text::accent))
+                    .padding(Padding::ZERO.left(10).top(8))
+                    .boxed(),
+            );
 
-                    Some(content)
-                }
-                CollectionView::Hidden => None,
-            });
+            dirs.chain(self.directories.iter().map(|dir| {
+                let icon = if dir.is_movie() {
+                    icons::MOVIE
+                } else {
+                    icons::SHOW
+                };
 
-        let directories = self.directories.iter().map(|dir| {
-            let icon = if dir.is_movie() {
-                icons::MOVIE
-            } else {
-                icons::SHOW
-            };
-
-            icon_button(
-                icon,
-                &dir.name,
-                HomeMessage::Goto(PageKind::Directory(dir.id)),
-                current
-                    .map(|kind| kind.is_directory(&dir.id))
-                    .unwrap_or_default(),
-                None,
-            )
-        });
+                icon_button(
+                    icon,
+                    &dir.name,
+                    HomeMessage::Goto(PageKind::Directory(dir.id)),
+                    current
+                        .map(|kind| kind.is_directory(&dir.id))
+                        .unwrap_or_default(),
+                )
+                .boxed()
+            }))
+        };
 
         let collections = column(directories)
             .extend(collections)
-            .push(icon_button(
-                icons::ADD,
-                "New collection",
-                HomeMessage::NewCollection,
-                false,
-                None,
-            ))
+            .push(
+                icon_button(
+                    icons::ADD,
+                    "New collection",
+                    HomeMessage::NewCollection,
+                    false,
+                )
+                .boxed(),
+            )
             .spacing(12.0)
             .width(Length::Fill);
 
         let collections = scrollable(collections)
+            .spacing(2)
             .width(Length::Fill)
             .height(Length::Fill);
 
@@ -4653,36 +3792,26 @@ impl Home {
                 "Movies",
                 HomeMessage::Goto(Page::goto_movies()),
                 current.map(PageKind::is_movies).unwrap_or_default(),
-                None,
             ),
             icon_button(
                 icons::SHOW,
                 "Shows",
                 HomeMessage::Goto(Page::goto_shows()),
                 current.map(PageKind::is_shows).unwrap_or_default(),
-                None,
             ),
             icon_button(
                 icons::TODO,
                 "Wishlist",
                 HomeMessage::Goto(PageKind::Wishlist),
                 current.map(PageKind::is_wishlist).unwrap_or_default(),
-                None
             ),
             icon_button(
                 icons::LIBRARY,
                 "Collections",
                 HomeMessage::Goto(PageKind::Collections),
                 current.map(PageKind::is_collections).unwrap_or_default(),
-                None
             ),
-            icon_button(
-                icons::SETTINGS,
-                "Settings",
-                HomeMessage::Settings,
-                false,
-                None
-            )
+            icon_button(icons::SETTINGS, "Settings", HomeMessage::Settings, false,)
         )
         .spacing(12.0);
 
@@ -4692,7 +3821,6 @@ impl Home {
                 "Home",
                 HomeMessage::Goto(PageKind::Home),
                 current.map(PageKind::is_home).unwrap_or_default(),
-                None,
             ))
             .padding(Padding::ZERO.bottom(12)),
             collections,
@@ -4733,7 +3861,7 @@ impl Home {
         };
 
         let content = column!(header, space::vertical().height(24.0), content,)
-            .width(300.0)
+            .width(SIDEBAR_WIDTH)
             .height(Length::Fill);
 
         let content = container(content);
@@ -4767,6 +3895,8 @@ impl Home {
             return self.empty_recents().boxed();
         }
 
+        let layout = self.toolbar.get_layout();
+
         let movies = if movies.is_empty() {
             None
         } else {
@@ -4774,7 +3904,7 @@ impl Home {
 
             let movies = movies.iter();
 
-            let movies = match self.layout {
+            let movies = match layout {
                 Layout::Grid => {
                     let content = movies.map(|thumbnail| {
                         thumbnail.card(
@@ -4793,25 +3923,10 @@ impl Home {
                         .height(grid::aspect_ratio(MovieItem::WIDTH, MovieItem::HEIGHT))
                         .boxed()
                 }
-                Layout::List => {
-                    let content = movies.map(|thumbnail| {
-                        thumbnail.list(
-                            now,
-                            |id| HomeMessage::OpenView(ViewMessage::Add(ItemId::Movie(id))),
-                            |id| HomeMessage::Goto(PageKind::Movie(id)),
-                            |id, hovered| HomeMessage::Hovered(ItemId::Movie(id), hovered),
-                            |id, shown| HomeMessage::Shown(ItemId::Movie(id), shown),
-                            |id| HomeMessage::Play(ItemId::Movie(id)),
-                        )
-                    });
-
-                    column(content).spacing(16.0).boxed()
-                }
                 Layout::Compact => {
                     let content = movies.map(|thumbnail| {
                         thumbnail.compact(
                             now,
-                            |id| HomeMessage::OpenView(ViewMessage::Add(ItemId::Movie(id))),
                             |id| HomeMessage::Goto(PageKind::Movie(id)),
                             |id, hovered| HomeMessage::Hovered(ItemId::Movie(id), hovered),
                             |id, shown| HomeMessage::Shown(ItemId::Movie(id), shown),
@@ -4835,7 +3950,7 @@ impl Home {
 
             let shows = shows.iter();
 
-            let shows: Element<'_, HomeMessage> = match self.layout {
+            let shows: Element<'_, HomeMessage> = match layout {
                 Layout::Grid => {
                     let shows = shows.map(|show| {
                         show.card(
@@ -4854,25 +3969,10 @@ impl Home {
                         .height(grid::aspect_ratio(ShowItem::WIDTH, ShowItem::HEIGHT))
                         .boxed()
                 }
-                Layout::List => {
-                    let content = shows.map(|thumbnail| {
-                        thumbnail.list(
-                            now,
-                            |id| HomeMessage::OpenView(ViewMessage::Add(ItemId::Show(id))),
-                            |id| HomeMessage::Goto(PageKind::Show(id)),
-                            |id, hovered| HomeMessage::Hovered(ItemId::Show(id), hovered),
-                            |id, shown| HomeMessage::Shown(ItemId::Show(id), shown),
-                            |id| HomeMessage::Play(ItemId::Show(id)),
-                        )
-                    });
-
-                    column(content).spacing(16.0).boxed()
-                }
                 Layout::Compact => {
                     let content = shows.map(|thumbnail| {
                         thumbnail.compact(
                             now,
-                            |id| HomeMessage::OpenView(ViewMessage::Add(ItemId::Show(id))),
                             |id| HomeMessage::Goto(PageKind::Show(id)),
                             |id, hovered| HomeMessage::Hovered(ItemId::Show(id), hovered),
                             |id, shown| HomeMessage::Shown(ItemId::Show(id), shown),
@@ -4889,7 +3989,7 @@ impl Home {
             Some(content)
         };
 
-        let content = if matches!(self.layout, Layout::Grid) {
+        let content = if matches!(layout, Layout::Grid) {
             scrollable(
                 column!(movies, space::vertical(), shows)
                     .height(Length::Fill)
@@ -4920,8 +4020,9 @@ impl Home {
         let can_forward = !self.forward.is_empty();
 
         let navigation = row!(
-            icons::text_button(icons::BACK).on_press_maybe(can_back.then_some(HomeMessage::Back)),
-            icons::text_button(icons::FORWARD)
+            icons::sized_button(icons::BACK, H5)
+                .on_press_maybe(can_back.then_some(HomeMessage::Back)),
+            icons::sized_button(icons::FORWARD, H5)
                 .on_press_maybe(can_forward.then_some(HomeMessage::Forward))
         )
         .spacing(5.0);
@@ -4929,492 +4030,26 @@ impl Home {
         navigation
     }
 
-    fn filters_view(&self) -> impl Widget<HomeMessage> {
-        let size = H8;
-        let padding = Padding::new(3.0).horizontal(7.0);
-        let spacing = 3.0;
-        let picklist_font = medium_font();
-        let input_font = mono_font();
-
-        let vertical_rule = || container(rule::vertical(2.0)).height(20.0);
-        let comp = |icon: char, msg: FilterMessage| {
-            icons::sized_button(icon, size * RATIO)
-                .padding([2, 5])
-                .style(theme::button::accent)
-                .on_press(HomeMessage::Filter(msg))
-        };
-
-        let progress = {
-            let text = sized_medium("Progress", H8);
-            let progress = pick_list(
-                Some(self.filters.progress.kind),
-                filter::ProgressKind::ALL,
-                ToString::to_string,
-            )
-            .padding(padding)
-            .on_select(|selected| HomeMessage::Filter(FilterMessage::ProgressKind(selected)))
-            .width(60.0)
-            .handle(picklist_handle(size))
-            .font(picklist_font)
-            .text_size(size);
-
-            let comp = comp(
-                comp_icon(self.filters.progress.comp),
-                FilterMessage::ProgressComp,
-            );
-
-            row!(text, comp, progress)
-                .spacing(spacing)
-                .align_y(Vertical::Center)
-        };
-
-        let rating = {
-            let text = sized_medium("Rating", H8);
-            let rating = pick_list(
-                Some(self.filters.rating.kind),
-                filter::RatingKind::ALL,
-                ToString::to_string,
-            )
-            .padding(padding)
-            .font(picklist_font)
-            .on_select(|selected| HomeMessage::Filter(FilterMessage::RatingKind(selected)))
-            .width(52.0)
-            .handle(picklist_handle(size))
-            .text_size(size);
-
-            let comp = comp(
-                comp_icon(self.filters.rating.comp),
-                FilterMessage::RatingComp,
-            );
-
-            row!(text, comp, rating)
-                .spacing(spacing)
-                .align_y(Vertical::Center)
-        };
-
-        let comments = {
-            let text = sized_medium("Comments", H8);
-            let icon = self
-                .filters
-                .comments
-                .map(|comments| comp_icon(comments.comp))
-                .unwrap_or(comp_icon(filter::Comp::default()));
-            let comp = comp(icon, FilterMessage::CommentsComp);
-
-            let content = self
-                .filters
-                .comments
-                .map(|comments| comments.number.to_string())
-                .unwrap_or_default();
-            let input = text_input("", content)
-                .width(44.0)
-                .align_x(Horizontal::Right)
-                .size(size)
-                .font(input_font)
-                .padding(padding)
-                .on_input(|input| HomeMessage::Filter(FilterMessage::CommentsNum(input)));
-
-            row!(text, comp, input)
-                .spacing(spacing)
-                .align_y(Vertical::Center)
-        };
-
-        let release = {
-            let text = sized_medium("Release", H8);
-            let icon = self
-                .filters
-                .release
-                .map(|release| comp_icon(release.comp))
-                .unwrap_or(comp_icon(filter::Comp::default()));
-            let comp = comp(icon, FilterMessage::ReleaseComp);
-
-            let content = self
-                .filters
-                .release
-                .map(|release| release.year.to_string())
-                .unwrap_or_default();
-            let input = text_input("", content)
-                .width(48.0)
-                .align_x(Horizontal::Right)
-                .font(input_font)
-                .size(size)
-                .padding(padding)
-                .on_input(|input| HomeMessage::Filter(FilterMessage::ReleaseYear(input)));
-
-            row!(text, comp, input)
-                .spacing(spacing)
-                .align_y(Vertical::Center)
-        };
-
-        let duration = {
-            let hr = sized_regular("hrs", size);
-            let min = sized_regular("mins", size);
-            let text = sized_medium("Duration", H8);
-            let icon = self
-                .filters
-                .duration
-                .map(|duration| comp_icon(duration.comp))
-                .unwrap_or(comp_icon(filter::Comp::default()));
-            let comp = comp(icon, FilterMessage::DurationComp);
-
-            let hours = self
-                .filters
-                .duration
-                .map(|duration| format!("{}", duration.secs / 3600))
-                .unwrap_or_default();
-            let hours = text_input("", hours)
-                .width(32.0)
-                .size(size)
-                .align_x(Horizontal::Right)
-                .font(input_font)
-                .padding(padding)
-                .on_input(|input| HomeMessage::Filter(FilterMessage::DurationHours(input)));
-
-            let minutes = self
-                .filters
-                .duration
-                .map(|duration| format!("{}", (duration.secs % 3600) / 60))
-                .unwrap_or_default();
-            let minutes = text_input("", minutes)
-                .width(32.0)
-                .align_x(Horizontal::Right)
-                .size(size)
-                .font(input_font)
-                .padding(padding)
-                .on_input(|input| HomeMessage::Filter(FilterMessage::DurationMinutes(input)));
-
-            let duration = row!(hours, hr, minutes, min)
-                .spacing(4.0)
-                .align_y(Vertical::Center);
-
-            row!(text, comp, duration)
-                .spacing(spacing)
-                .align_y(Vertical::Center)
-        };
-
-        let mode = {
-            let mode = sized_medium(self.filters.mode.to_string(), H8);
-
-            let button = button(mode)
-                .style(theme::button::background)
-                .padding(padding)
-                .on_press(HomeMessage::Filter(FilterMessage::Mode));
-
-            tooltip(button, "Filter combination mode")
-        };
-
-        let clear = button(sized_medium("Clear", H8))
-            .padding(padding)
-            .style(theme::button::text)
-            .on_press(HomeMessage::Filter(FilterMessage::Clear));
-
-        let content = row!(
-            progress,
-            vertical_rule(),
-            rating,
-            vertical_rule(),
-            comments,
-            vertical_rule(),
-            release,
-            vertical_rule(),
-            duration,
-            vertical_rule(),
-            mode,
-            vertical_rule(),
-            clear,
-        )
-        .spacing(8.0)
-        .align_y(Vertical::Center)
-        .wrap();
-
-        content
-    }
-
-    #[allow(clippy::const_is_empty)]
-    fn sort_view(&self) -> impl Widget<HomeMessage> {
-        let size = H8;
-        let vertical_rule = || container(rule::vertical(2.0)).height(20.0);
-        let view_sort = |sort: SortKind, position: Option<(usize, bool)>| {
-            let enable = position.is_none();
-            let msg = if enable {
-                HomeMessage::Sort(SortMessage::AddSort(sort))
-            } else {
-                HomeMessage::Sort(SortMessage::RemoveSort(sort))
-            };
-
-            let content = match position {
-                Some((order, asc)) => {
-                    let label = format!("{sort} {}", order + 1);
-                    let content = sized_medium(label, H8);
-
-                    let unicode = if asc { UPS } else { DOWNS };
-                    let icon = icon(unicode).size(12.0);
-
-                    let icon = button(icon)
-                        .padding(0)
-                        .on_press(HomeMessage::Sort(SortMessage::ReverseSort(sort)))
-                        .style(theme::button::text_primary);
-
-                    let content = row!(content, icon)
-                        .spacing(2.0)
-                        .align_y(Vertical::Center)
-                        .boxed();
-
-                    button(content)
-                }
-                None => {
-                    let label = format!("{sort}");
-                    let content = sized_regular(label, size).boxed();
-
-                    button(content)
-                }
-            }
-            .on_press(msg)
-            .style(move |theme, status| {
-                let default = if enable {
-                    theme::button::background(theme, status)
-                } else if SortKind::HIDDEN.is_empty() {
-                    theme::button::neutral(theme, status)
-                } else {
-                    theme::button::subtle_primary(theme, status)
-                };
-                let border = default.border.width(2.0);
-
-                button::Style { border, ..default }
-            });
-
-            content
-        };
-
-        let clear = button(h8("Clear"))
-            .padding([2, 5])
-            .style(theme::button::text)
-            .on_press(HomeMessage::Sort(SortMessage::Clear));
-
-        let reverse = button(h8("Reverse"))
-            .padding([2, 5])
-            .style(theme::button::text)
-            .on_press(HomeMessage::Sort(SortMessage::ToggleReverse));
-
-        let base = button(icon(ELLIPSIS_HOR).size(size))
-            .on_press(HomeMessage::SortsPopover)
-            .style(theme::button::text);
-
-        let more = if SortKind::HIDDEN.is_empty() {
-            empty()
-        } else {
-            popover(
-                base,
-                self.sorts_popover.then(|| {
-                    container(
-                        column(SortKind::HIDDEN.iter().map(|sort| {
-                            let position = self.sort.position(*sort);
-
-                            view_sort(*sort, position)
-                        }))
-                        .spacing(8),
-                    )
-                    .style(theme::container::nb)
-                    .padding([3, 6])
-                }),
-            )
-            .on_close(HomeMessage::SortsPopover)
-            .boxed()
-        };
-
-        row!(
-            h8("Sort by: "),
-            row(SortKind::VISIBLE.iter().map(|sort| {
-                let order = self.sort.position(*sort);
-                view_sort(*sort, order)
-            }))
-            .spacing(5.0),
-            if !SortKind::HIDDEN.is_empty() {
-                vertical_rule().boxed()
-            } else {
-                empty()
-            },
-            if !SortKind::HIDDEN.is_empty() {
-                more
-            } else {
-                empty()
-            },
-            vertical_rule(),
-            reverse,
-            clear,
-        )
-        .align_y(Vertical::Center)
-        .spacing(8.0)
-    }
-
-    fn toolbar(&self) -> impl Widget<HomeMessage> {
-        let size = P;
-
-        let filter = {
-            let icon = if self.show_filters {
-                icons::CHEV_UP
-            } else {
-                icons::CHEV_DOWN
-            };
-            let icon = icons::icon(icon).size(size).line_height(0.5);
-            let text = icons::icon(icons::FILTER).size(size);
-
-            let content = row!(text, icon).spacing(2.0).align_y(Vertical::Center);
-
-            tooltip(
-                button(content)
-                    .style(if self.filters.is_any() {
-                        theme::button::background
-                    } else {
-                        theme::button::text_primary
-                    })
-                    .on_press(HomeMessage::ToggleFilter)
-                    .padding([5, 5]),
-                "Filter",
-            )
-        };
-
-        let sort = {
-            let icon = if self.show_sorts {
-                icons::CHEV_UP
-            } else {
-                icons::CHEV_DOWN
-            };
-            let icon = icons::icon(icon).size(size).line_height(0.5);
-            let text = icons::icon(icons::SORT).size(size);
-
-            let content = row!(text, icon).spacing(2.0).align_y(Vertical::Center);
-
-            tooltip(
-                button(content)
-                    .style(if self.sort.is_empty() {
-                        theme::button::background
-                    } else {
-                        theme::button::text_primary
-                    })
-                    .on_press(HomeMessage::ToggleSort)
-                    .padding([5, 5]),
-                "Sort",
-            )
-        };
-
-        let curr_filters = if !self.show_filters {
-            empty()
-        } else {
-            self.filters_view().boxed()
-        };
-
-        let curr_sorts = if !self.show_sorts {
-            empty()
-        } else {
-            self.sort_view().boxed()
-        };
-
-        let left = row!(filter, sort).align_y(Vertical::Center).spacing(10.0);
-
-        let right = row!(
-            tooltip(
-                icons::sized_button(icons::REFRESH, size).on_press(HomeMessage::RefreshContent),
-                "Refresh",
-            ),
-            tooltip(
-                icons::sized_button(icons::RAND, size).on_press(HomeMessage::Random),
-                "Random media",
-            ),
-            tooltip(
-                icons::sized_button(self.layout.icon(), size).on_press(HomeMessage::ToggleLayout),
-                self.layout.to_string(),
-            ),
-        )
-        .align_y(Vertical::Center)
-        .spacing(5.0);
-
-        let tools = row!(left, space::horizontal(), right).width(Length::Fill);
-
-        let sorts_rule = if self.show_sorts {
-            rule::horizontal(0.75).boxed()
-        } else {
-            empty()
-        };
-
-        let filters_rule = if self.show_filters {
-            rule::horizontal(0.75).boxed()
-        } else {
-            empty()
-        };
-
-        let tools = column!(tools, sorts_rule, curr_sorts, filters_rule, curr_filters)
-            .width(Length::Fill)
-            .spacing(2.0)
-            .padding([2, 5]);
-
-        let tools = column!(tools, rule::horizontal(1.0));
-
-        let content = container(tools).width(Length::Fill);
-
-        content
-    }
-
     fn content_area(&self, now: Instant) -> impl Widget<HomeMessage> {
         let (title, items, item_name) = match &self.state {
-            State::Recent { shows, movies } => {
-                ("Recents".to_owned(), shows.len() + movies.len(), None)
-            }
+            State::Recent { shows, movies } => (Some("Recents"), shows.len() + movies.len(), None),
             State::Shows(shows) => {
                 let shows = shows.len();
                 let name = if shows > 1 { "shows" } else { "show" };
 
-                ("Shows".to_owned(), shows, Some(name))
+                (Some("Shows"), shows, Some(name))
             }
             State::Movies(movies) => {
                 let movies = movies.len();
                 let name = if movies > 1 { "movies" } else { "movie" };
 
-                ("Movies".to_owned(), movies, Some(name))
+                (Some("Movies"), movies, Some(name))
             }
-            State::Show { show, seasons, .. } => {
-                let seasons = seasons.len();
-                let items = if seasons > 1 { "seasons" } else { "season" };
-                let name = if matches!(show.item.status, media::Status::Archived) {
-                    format!("{} - Archived", show.item.name())
-                } else {
-                    show.item.name().to_owned()
-                };
-
-                (name, seasons, Some(items))
-            }
-            State::Movie { movie, .. } => {
-                let name = if matches!(movie.item.status, media::Status::Archived) {
-                    format!("{} - Archived", movie.item.name())
-                } else {
-                    movie.item.name().to_owned()
-                };
-
-                (name, 0, Some("movie"))
-            }
-            State::Season {
-                season, episodes, ..
-            } => {
-                let episodes = episodes.len();
-                let items = if episodes > 1 { "episodes" } else { "episode" };
-                let name = if matches!(season.item.status, media::Status::Archived) {
-                    format!("{} - Archived", season.item.name())
-                } else {
-                    season.item.name().to_owned()
-                };
-
-                (name, episodes, Some(items))
-            }
-            State::Episode { episode, .. } => {
-                let name = if matches!(episode.item.status, media::Status::Archived) {
-                    format!("{} - Archived", episode.item.name())
-                } else {
-                    episode.item.name().to_owned()
-                };
-
-                (name, 0, Some("episode"))
-            }
-            State::Loading => ("Loading".to_owned(), 0, None),
+            State::Show { .. } => (None, 0, None),
+            State::Movie { .. } => (None, 0, None),
+            State::Season { .. } => (None, 0, None),
+            State::Episode { .. } => (None, 0, None),
+            State::Loading => (None, 0, None),
             State::Collections(collections) => {
                 let collections = collections.len();
                 let name = if collections > 1 {
@@ -5423,36 +4058,37 @@ impl Home {
                     "collection"
                 };
 
-                ("Collections".to_owned(), collections, Some(name))
+                (Some("Collections"), collections, Some(name))
             }
             State::Wishlist(wishlist) => {
                 let wishes = wishlist.len();
                 let name = if wishes > 1 { "wishes" } else { "wish" };
 
-                ("Wishlist".to_owned(), wishes, Some(name))
+                (Some("Wishlist"), wishes, Some(name))
             }
             State::Collection {
-                collection,
                 itriggers: _itriggers,
                 dtriggers: _dtriggers,
                 movies,
                 shows,
                 seasons,
                 episodes,
+                collection,
+                ..
             } => (
-                collection.collection.name.clone(),
+                Some(collection.collection.name.as_str()),
                 movies.len() + shows.len() + seasons.len() + episodes.len(),
                 None,
             ),
             State::Directory { dir, shows, movies } => {
                 let items = shows.len() + movies.len();
                 let name = if dir.is_movie() {
-                    if items > 1 { "movie" } else { "movies" }
+                    if items > 1 { "movies" } else { "movie" }
                 } else {
-                    if items > 1 { "show" } else { "shows" }
+                    if items > 1 { "shows" } else { "show" }
                 };
 
-                (dir.name.clone(), items, Some(name))
+                (Some(dir.name.as_str()), items, Some(name))
             }
         };
 
@@ -5467,26 +4103,33 @@ impl Home {
             }
         };
 
-        let title = container(sized_bold(title, H4).ellipsis(text::Ellipsis::End))
-            .center_x(Length::FillPortion(7))
-            .center_y(40);
-
         let search =
-            sized_button(icons::SEARCH, H6).on_press(HomeMessage::OpenView(ViewMessage::Search));
+            sized_button(icons::SEARCH, H5).on_press(HomeMessage::OpenView(ViewMessage::Search));
 
-        let top = row!(
-            self.navigation(),
-            space::horizontal(),
-            title,
-            space::horizontal(),
-            search,
-        )
+        let title = title.map(|title| {
+            container(sized_bold(title, H5).ellipsis(text::Ellipsis::End))
+                .center_x(Length::FillPortion(7))
+                .center_y(40)
+        });
+
+        let top = match title {
+            Some(title) => {
+                row!(
+                    self.navigation(),
+                    space::horizontal(),
+                    title,
+                    space::horizontal(),
+                    search
+                )
+            }
+            None => {
+                row!(self.navigation(), space::horizontal(), search)
+            }
+        }
         .spacing(5.0)
         .padding(Padding::ZERO.right(5))
         .align_y(Vertical::Center)
         .width(Length::Fill);
-
-        let top = container(column!(top, rule::horizontal(1.0),));
 
         let content_area = container(self.content(now))
             .height(Length::Fill)
@@ -5537,25 +4180,49 @@ impl Home {
             None
         };
 
-        let content_area = stack![content_area, bottom(status)];
+        let show_titlebar_on_page = self
+            .current_page()
+            .map(|page| page.is_home() || page.is_collections() || page.is_wishlist())
+            .unwrap_or_default();
 
-        let content = container(column!(
-            top,
-            if show_tools {
-                self.toolbar().boxed()
-            } else {
-                empty()
-            },
-            content_area,
-        ))
-        .clip(true)
-        .height(Length::Fill)
-        .width(Length::Fill);
+        let content = if show_tools || show_titlebar_on_page {
+            let top = container(column!(top, rule::horizontal(1.0),));
+            let content_area = stack![content_area, bottom(status)];
+
+            container(column!(
+                top,
+                show_tools.then(|| self.toolbar.view().map(HomeMessage::Toolbar)),
+                content_area,
+            ))
+            .clip(true)
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .boxed()
+        } else {
+            let top = container(top).padding(Padding::ZERO.bottom(5)).style(|_| {
+                use iced::Color;
+                use iced::gradient::Linear;
+
+                let gradient = Linear::new(0.0)
+                    .add_stop(0.0, Color::TRANSPARENT)
+                    .add_stop(0.8, Color::BLACK.scale_alpha(0.75))
+                    .add_stop(1.0, Color::BLACK.scale_alpha(0.85));
+
+                container::Style {
+                    background: Some(gradient.into()),
+                    ..Default::default()
+                }
+            });
+            let overlay = column!(top, space::vertical(), status);
+
+            stack![content_area, overlay].boxed()
+        };
 
         content
     }
 
     pub fn content(&self, now: Instant) -> impl Widget<HomeMessage> {
+        let layout = self.toolbar.get_layout();
         match (&self.state, self.current_page()) {
             (State::Loading, _) => {
                 center(throbber::circular().radius(60.0).bar_height(5.0)).boxed()
@@ -5564,22 +4231,22 @@ impl Home {
                 self.recents(now, movies, shows).boxed()
             }
             (State::Shows(shows), Some(Page::Shows(page))) => page
-                .view(now, self.layout, shows.iter())
+                .view(now, layout, shows.iter())
                 .map(HomeMessage::Shows)
                 .boxed(),
             (State::Movies(movies), Some(Page::Movies(page))) => page
-                .view(now, self.layout, movies.iter())
+                .view(now, layout, movies.iter())
                 .map(HomeMessage::Movies)
                 .boxed(),
             (State::Collections(collections), Some(Page::Collections(page))) => page
-                .view(collections.iter(), now)
+                .view(collections, now)
                 .map(HomeMessage::Collections)
                 .boxed(),
             // todo: Needed?
             (State::Collections(_), None) => center("Loading").boxed(),
             (State::Wishlist(_), None) => center("Loading").boxed(),
             (State::Wishlist(wishlist), Some(Page::Wishlist(page))) => page
-                .view(wishlist.iter(), now)
+                .view(wishlist, now)
                 .map(HomeMessage::Wishlist)
                 .boxed(),
             (
@@ -5604,15 +4271,9 @@ impl Home {
                     .iter()
                     .find(|subtitle| Some(subtitle.id) == episode.item.subtitle_id);
 
-                page.view(
-                    episode,
-                    memberships.iter().peekable(),
-                    video,
-                    audio,
-                    subtitle,
-                )
-                .map(HomeMessage::EpisodePage)
-                .boxed()
+                page.view(episode, memberships, video, audio, subtitle)
+                    .map(HomeMessage::EpisodePage)
+                    .boxed()
             }
             (
                 State::Movie {
@@ -5635,7 +4296,7 @@ impl Home {
                     .iter()
                     .find(|subtitle| Some(subtitle.id) == movie.item.subtitle_id);
 
-                page.view(movie, memberships.iter().peekable(), video, audio, subtitle)
+                page.view(movie, memberships, video, audio, subtitle)
                     .map(HomeMessage::MoviePage)
                     .boxed()
             }
@@ -5649,13 +4310,7 @@ impl Home {
                 },
                 Some(Page::Season { page, .. }),
             ) => page
-                .view(
-                    now,
-                    self.layout,
-                    season,
-                    episodes.iter(),
-                    memberships.iter().peekable(),
-                )
+                .view(now, layout, season, episodes.iter(), memberships)
                 .map(HomeMessage::SeasonPage)
                 .boxed(),
             (
@@ -5667,13 +4322,7 @@ impl Home {
                 },
                 Some(Page::Show { page, .. }),
             ) => page
-                .view(
-                    now,
-                    self.layout,
-                    show,
-                    seasons.iter(),
-                    memberships.iter().peekable(),
-                )
+                .view(now, layout, show, seasons.iter(), memberships)
                 .map(HomeMessage::ShowPage)
                 .boxed(),
             (
@@ -5692,7 +4341,7 @@ impl Home {
             ) => page
                 .view(
                     now,
-                    self.layout,
+                    layout,
                     collection,
                     movies.iter().peekable(),
                     shows.iter().peekable(),
@@ -5704,7 +4353,7 @@ impl Home {
             (State::Directory { dir, shows, movies }, Some(Page::Directory { dir: page, .. })) => {
                 page.view(
                     now,
-                    self.layout,
+                    layout,
                     dir,
                     movies.iter().peekable(),
                     shows.iter().peekable(),
@@ -5718,7 +4367,13 @@ impl Home {
         }
     }
 
-    pub fn view(&self, theme: &Theme, now: Instant, show_dirs: bool) -> Element<'_, HomeMessage> {
+    pub fn view<'a>(
+        &'a self,
+        theme: &'a Theme,
+        now: Instant,
+        show_dirs: bool,
+        close_modal_binding: Option<&widgets::keyboard::KeyPress>,
+    ) -> Element<'a, HomeMessage> {
         let content = container(
             row!(self.side(show_dirs), self.content_area(now))
                 .width(Length::Fill)
@@ -5747,20 +4402,22 @@ impl Home {
             None => default(content),
             Some((view, toggle)) => match view {
                 Modal::CollectionConfig(config) => modalize(content, draw_config(config), toggle),
-                Modal::Search(state, collection) => modalize(
-                    content,
-                    draw_search(state, *collection, theme, collection.is_none()),
-                    toggle,
-                ),
-                Modal::CollectionAdd(state) => modalize(
-                    content,
-                    draw_collection_add(
-                        state,
-                        self.collections.iter(),
-                        self.collections.is_empty(),
-                    ),
-                    toggle,
-                ),
+                Modal::Search(state) => {
+                    let overlay = container(state.view(theme, close_modal_binding))
+                        .padding(Padding::ZERO.top(70));
+                    modalize(content, overlay, toggle).top()
+                }
+                Modal::CollectionAdd(state) => {
+                    let overlay = container(state.view(
+                        theme,
+                        HomeMessage::NewCollectionAdd,
+                        HomeMessage::CollectionAdd(collection_add::Message::Save),
+                        HomeMessage::CloseModal,
+                    ))
+                    .padding(Padding::ZERO.top(70));
+
+                    modalize(content, overlay, toggle).top()
+                }
                 Modal::RemoveMedia { name, .. } => modalize(
                     content,
                     draw_delete_confirm(name, HomeMessage::RemoveMedia),
@@ -5783,9 +4440,8 @@ impl Home {
                     draw_collection_triggers(*view_inserts, itriggers, dtriggers),
                     toggle,
                 ),
-                Modal::Selection(selected) => {
-                    let selection =
-                        container(draw_selection(selected.len())).style(theme::container::dark);
+                Modal::Selection(state) => {
+                    let selection = state.view().map(HomeMessage::Selection);
 
                     modalize(content, selection, toggle)
                         .passthrough(true)
@@ -5796,9 +4452,11 @@ impl Home {
 
                             modal::Style { blur }
                         })
-                        .right()
+                        .bottom()
                 }
-                Modal::WishNew(state) => modalize(content, draw_wishlist(state), toggle),
+                Modal::NewWish(state) => {
+                    modalize(content, state.view().map(HomeMessage::NewWish), toggle)
+                }
                 Modal::WishDrawer(id) => {
                     let State::Wishlist(wishlist) = &self.state else {
                         return default(content);
@@ -5976,7 +4634,16 @@ impl Home {
                     None
                 };
 
-                (task, fetch_kind(new, self.filters, self.sort, limit, None))
+                (
+                    task,
+                    fetch_kind(
+                        new,
+                        self.toolbar.get_filters(),
+                        self.toolbar.get_sort(),
+                        limit,
+                        None,
+                    ),
+                )
             }
             None => {
                 unreachable!("current page is always non-empty");
@@ -6017,7 +4684,16 @@ impl Home {
                     None
                 };
 
-                (task, fetch_kind(new, self.filters, self.sort, limit, None))
+                (
+                    task,
+                    fetch_kind(
+                        new,
+                        self.toolbar.get_filters(),
+                        self.toolbar.get_sort(),
+                        limit,
+                        None,
+                    ),
+                )
             }
             None => {
                 unreachable!("current page is always non-empty");
@@ -6047,7 +4723,13 @@ impl Home {
 
         self.state = State::Loading;
 
-        let msg = fetch_kind_aux(id, self.filters, self.sort, limit, None);
+        let msg = fetch_kind_aux(
+            id,
+            self.toolbar.get_filters(),
+            self.toolbar.get_sort(),
+            limit,
+            None,
+        );
 
         Task::done(msg)
     }
@@ -6055,8 +4737,8 @@ impl Home {
     pub fn refresh(&mut self) -> Task<Message> {
         let rsg = Message::Fetch {
             id: FetchId::CollectionsSimple,
-            filters: self.filters,
-            sort: self.sort,
+            filters: self.toolbar.get_filters(),
+            sort: self.toolbar.get_sort(),
             limit: None,
             offset: None,
         };
@@ -6064,8 +4746,8 @@ impl Home {
 
         let dsg = Message::Fetch {
             id: FetchId::Directories,
-            filters: self.filters,
-            sort: self.sort,
+            filters: self.toolbar.get_filters(),
+            sort: self.toolbar.get_sort(),
             limit: None,
             offset: None,
         }
@@ -6075,13 +4757,9 @@ impl Home {
     }
 
     fn layout_toggle(&mut self) -> Task<Message> {
-        self.layout = match self.layout {
-            Layout::Grid => Layout::List,
-            Layout::List => Layout::Compact,
-            Layout::Compact => Layout::Grid,
-        };
-
-        Task::done(Message::Layout(self.layout))
+        self.toolbar
+            .update(toolbar::Message::ToggleLayout)
+            .unwrap_or_default()
     }
 
     fn close_modal(&mut self) -> Task<Message> {
@@ -6126,7 +4804,14 @@ impl Home {
         } else {
             None
         };
-        let msg = fetch_kind(kind, self.filters, self.sort, limit, None).tasked();
+        let msg = fetch_kind(
+            kind,
+            self.toolbar.get_filters(),
+            self.toolbar.get_sort(),
+            limit,
+            None,
+        )
+        .tasked();
 
         if let Some(page) = self.pages.get_mut(&kind) {
             let scroll = page.update_scroll().discard();
@@ -6214,7 +4899,7 @@ impl Home {
     }
 
     fn selection(&mut self, now: Instant) -> Task<Message> {
-        self.modal.open(Modal::Selection(vec![]));
+        self.modal.open(Modal::Selection(selection::State::new()));
         self.unfocus(now);
 
         self.update_page_scroll()
@@ -6239,17 +4924,25 @@ impl Home {
         }
     }
 
+    pub fn collection_sort(&self) -> registry::models::collection::Sort {
+        let Some(Page::Collections(page)) = self.current_page() else {
+            return registry::models::collection::Sort::default();
+        };
+
+        page.get_sort()
+    }
+
     pub fn fetched_recents(
         &mut self,
         mut movies: Vec<MovieItem>,
         mut shows: Vec<ShowItem>,
     ) -> Task<Message> {
-        if let Some(Modal::Selection(selected)) = self.modal.as_ref() {
+        if let Some(Modal::Selection(state)) = self.modal.as_ref() {
             for media in &mut movies {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_movie(media);
             }
             for media in &mut shows {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_show(media);
             }
         }
 
@@ -6277,12 +4970,12 @@ impl Home {
     ) -> Task<Message> {
         let scroll = self.update_page_scroll();
 
-        if let Some(Modal::Selection(selected)) = self.modal.as_ref() {
+        if let Some(Modal::Selection(state)) = self.modal.as_ref() {
             for media in &mut movies {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_movie(media);
             }
             for media in &mut shows {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_show(media);
             }
         }
 
@@ -6302,9 +4995,9 @@ impl Home {
     }
 
     pub fn fetched_shows(&mut self, mut shows: Vec<ShowItem>) -> Task<Message> {
-        if let Some(Modal::Selection(selected)) = self.modal.as_ref() {
+        if let Some(Modal::Selection(state)) = self.modal.as_ref() {
             for media in &mut shows {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_show(media);
             }
         }
         self.state = State::Shows(shows);
@@ -6313,9 +5006,9 @@ impl Home {
     }
 
     pub fn fetched_movies(&mut self, mut movies: Vec<MovieItem>) -> Task<Message> {
-        if let Some(Modal::Selection(selected)) = self.modal.as_ref() {
+        if let Some(Modal::Selection(state)) = self.modal.as_ref() {
             for media in &mut movies {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_movie(media);
             }
         }
         self.state = State::Movies(movies);
@@ -6323,9 +5016,9 @@ impl Home {
     }
 
     pub fn fetched_show(&mut self, show: ShowItem, mut seasons: Vec<SeasonItem>) -> Task<Message> {
-        if let Some(Modal::Selection(selected)) = self.modal.as_ref() {
+        if let Some(Modal::Selection(state)) = self.modal.as_ref() {
             for media in &mut seasons {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_season(media);
             }
         }
 
@@ -6381,9 +5074,9 @@ impl Home {
         season: SeasonItem,
         mut episodes: Vec<EpisodeItem>,
     ) -> Task<Message> {
-        if let Some(Modal::Selection(selected)) = self.modal.as_ref() {
+        if let Some(Modal::Selection(state)) = self.modal.as_ref() {
             for media in &mut episodes {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_episode(media);
             }
         }
         let memberships = Message::FetchMemberships(season.item.id.into());
@@ -6477,18 +5170,18 @@ impl Home {
         let task = task.map(|task| Message::Home(HomeMessage::CollectionTask(task)));
         let scroll = self.update_page_scroll();
 
-        if let Some(Modal::Selection(selected)) = self.modal.as_ref() {
+        if let Some(Modal::Selection(state)) = self.modal.as_ref() {
             for media in &mut movies {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_movie(media);
             }
             for media in &mut shows {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_show(media);
             }
             for media in &mut seasons {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_season(media);
             }
             for media in &mut episodes {
-                media.selected = selected.contains(&media.item.id.into());
+                state.selected_episode(media);
             }
         }
 
@@ -6506,14 +5199,8 @@ impl Home {
     }
 
     pub fn fetched_memberships_ids(&mut self, memberships: Vec<CollectionId>) -> Task<Message> {
-        if let Some(Modal::CollectionAdd(CollectionAddState {
-            selected, initial, ..
-        })) = self.modal.as_mut()
-        {
-            for collection in memberships {
-                initial.insert(collection);
-                selected.insert(collection);
-            }
+        if let Some(Modal::CollectionAdd(state)) = self.modal.as_mut() {
+            state.fetched(self.collections.clone(), memberships);
         }
 
         self.update_page_scroll()
@@ -6733,27 +5420,12 @@ impl Home {
         self.goto(PageKind::Season(season), now)
     }
 
-    pub fn load(&mut self) -> Task<Message> {
-        let Some(Modal::Search(state, _)) = self.modal.as_mut() else {
-            return Task::none();
-        };
-
-        state.last_edit = None;
-
-        if state.search.trim().is_empty() {
-            state.items.clear();
-            return Task::none();
-        }
-
-        Task::done(Message::LoadSearch(state.search.clone(), state.filter))
-    }
-
     pub fn loaded_search(&mut self, items: Vec<SearchView>) -> Task<Message> {
-        let Some(Modal::Search(state, _)) = self.modal.as_mut() else {
+        let Some(Modal::Search(state)) = self.modal.as_mut() else {
             return self.update_page_scroll();
         };
 
-        state.items = items;
+        state.load_items(items);
 
         self.update_page_scroll()
     }
@@ -6763,17 +5435,14 @@ impl Home {
         collection: Option<CollectionId>,
         now: Instant,
     ) -> Task<Message> {
-        self.unfocus(now);
-        let text_input = widget::Id::unique();
-        let state = SearchState {
-            items: vec![],
-            search: String::default(),
-            last_edit: None,
-            filter: None,
-            text_input: text_input.clone(),
-        };
+        if self.modal.is_selection() {
+            return Task::none();
+        }
 
-        self.modal.open(Modal::Search(state, collection));
+        self.unfocus(now);
+        let (state, text_input) = search::State::new(collection);
+
+        self.modal.open(Modal::Search(state));
 
         let focus = operation::focus(text_input);
 
@@ -6789,6 +5458,10 @@ impl Home {
             self.content_refresh()
         }
     }
+
+    pub fn set_command(&mut self, command: bool) {
+        self.command = command && !self.modal.is_search();
+    }
 }
 
 fn icon_button<'a>(
@@ -6796,7 +5469,6 @@ fn icon_button<'a>(
     value: &'a str,
     message: HomeMessage,
     current: bool,
-    right_icon: Option<char>,
 ) -> impl Widget<HomeMessage> + 'a {
     let size = H6;
     let icon = icons::icon(left_icon).size(size);
@@ -6810,16 +5482,7 @@ fn icon_button<'a>(
     let content = row!(icon, text)
         .align_y(Vertical::Center)
         .width(Length::Fill)
-        .spacing(SIDE_ICON_SPACING);
-
-    let content = match right_icon {
-        Some(icon) => {
-            let icon = icons::icon(icon).size(size);
-
-            content.push(icon.boxed())
-        }
-        None => content,
-    };
+        .spacing(8);
 
     container(
         button(content)
@@ -6875,15 +5538,24 @@ fn fetch_kind_aux(
     limit: Option<i32>,
     offset: Option<i32>,
 ) -> Message {
+    let filters = if matches!(id, FetchId::Recents | FetchId::Show(_) | FetchId::Season(_)) {
+        Filter::none()
+    } else {
+        filters
+    };
+
+    let sort = if matches!(id, FetchId::Recents) {
+        Sort::recents()
+    } else if matches!(id, FetchId::Show(_) | FetchId::Season(_)) {
+        Sort::name()
+    } else {
+        sort
+    };
+
     Message::Fetch {
         id,
         filters,
-        // sort,
-        sort: if matches!(id, FetchId::Recents) {
-            Sort::recents()
-        } else {
-            sort
-        },
+        sort,
         limit,
         offset,
     }
@@ -6896,16 +5568,6 @@ fn sort_collections(collections: &mut [SimpleCollection]) {
             y.name.to_lowercase(),
         ))
     });
-}
-
-fn comp_icon(comp: filter::Comp) -> char {
-    use filter::Comp;
-
-    match comp {
-        Comp::Equal => EQUALS,
-        Comp::Greater => CHEV_LEFT,
-        Comp::Less => CHEV_RIGHT,
-    }
 }
 
 async fn pick_image() -> Option<PathBuf> {

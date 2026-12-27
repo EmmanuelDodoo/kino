@@ -1,10 +1,11 @@
 use crate::theme::{self, Theme};
+use crate::utils::empty;
 use crate::utils::icons::*;
 use crate::utils::typo::*;
-use crate::utils::{Scroll, empty, tooltip, trim_path, typo};
-use devutils::image_ops::{collage, sample_complement};
+use devutils::collage;
+use devutils::image_ops::sample_complement;
 use iced::{
-    Color, ContentFit, Length, Padding, Task,
+    Color, ContentFit, Length, Task,
     alignment::{Horizontal, Vertical},
     animation::{Animation, Easing},
     mouse,
@@ -12,46 +13,26 @@ use iced::{
     widget::{
         self, button, center, column, container, image,
         image::{Allocation, Handle},
-        markdown, mouse_area, responsive, row, rule, scrollable, sensor, space, stack, text,
+        mouse_area, responsive, row, sensor, space, stack, text,
     },
 };
-use registry::models::{
-    self, Audio, Collection, CollectionId, ItemId, Media, SearchItem, SimpleCollection, Subtitle,
-    VideoInfo,
-};
-use std::iter::Peekable;
+use registry::models::{self, Collection, CollectionId, Media};
 use std::sync::LazyLock;
 use widgets::marquee;
-pub static DEFAULT_POSTER: LazyLock<Option<Handle>> =
-    LazyLock::new(|| devutils::image_ops::default_poster().map(to_handle));
-
-pub const CARD_HEIGHT: f32 = 450.0;
-pub const CARD_WIDTH: f32 = CARD_HEIGHT * 2.0 / 3.0;
-pub const LIST_HEIGHT: f32 = 150.0;
-pub const LIST_WIDTH: f32 = LIST_HEIGHT * 5.5 / 10.0;
-pub const IMAGE_RADIUS: f32 = 7.0;
-const SELECTED_WIDTH: f32 = 2.0;
-
+pub mod pages;
 use crate::{Element, Widget};
 
-pub fn duration<'a, Message: 'a>(duration: String) -> impl Widget<Message> + 'a {
-    let duration = sized_medium(duration, H8);
-    let icon = icon(HOURGLASS).size(H8);
-
-    row!(icon, duration).align_y(Vertical::Center).spacing(1.0)
-}
+pub static DEFAULT_POSTER: LazyLock<Option<Handle>> =
+    LazyLock::new(|| devutils::image_ops::default_poster().map(to_handle));
+const SELECTED_WIDTH: f32 = 2.0;
+pub const CARD_HEIGHT: f32 = 450.0;
+pub const CARD_WIDTH: f32 = CARD_HEIGHT * 2.0 / 3.0;
+pub const IMAGE_RADIUS: f32 = 7.0;
 
 pub fn ratings<'a, Message: 'a>(rating: Option<f32>, show_text: bool) -> Element<'a, Message> {
     let size = H7;
-    let color = |theme: &Theme| -> text::Style {
-        let color = theme.schema().primary.strong.color;
-        text::Style {
-            color: Some(color),
-            selection: None,
-        }
-    };
 
-    match rating {
+    let rating = match rating {
         Some(value) => {
             let rating = (value * 10.0).round() / 10.0;
 
@@ -61,9 +42,9 @@ pub fn ratings<'a, Message: 'a>(rating: Option<f32>, show_text: bool) -> Element
             let unstars = if frac { rem.saturating_sub(1) } else { rem };
             let frac = rem - unstars;
 
-            let stars = (0..stars).map(|_| icon(STAR).size(size).style(color));
-            let frac = (0..frac).map(|_| icon(HALF_STAR).size(size).style(color));
-            let unstars = (0..unstars).map(|_| icon(UNSTAR).size(size).style(color));
+            let stars = (0..stars).map(|_| icon(STAR).size(size).style(theme::text::ps));
+            let frac = (0..frac).map(|_| icon(HALF_STAR).size(size).style(theme::text::ps));
+            let unstars = (0..unstars).map(|_| icon(UNSTAR).size(size).style(theme::text::ps));
 
             let ratings = row(stars.chain(frac).chain(unstars))
                 .spacing(2.0)
@@ -71,7 +52,7 @@ pub fn ratings<'a, Message: 'a>(rating: Option<f32>, show_text: bool) -> Element
 
             let ratings = if show_text {
                 let text = sized_medium(format!("{rating:.1}"), H8)
-                    .style(color)
+                    .style(theme::text::ps)
                     .line_height(1.0);
                 row!(text, ratings)
             } else {
@@ -82,174 +63,26 @@ pub fn ratings<'a, Message: 'a>(rating: Option<f32>, show_text: bool) -> Element
 
             ratings.boxed()
         }
-        None => row((0..5).map(|_| icon(UNSTAR).size(size).style(color)))
-            .align_y(Vertical::Center)
-            .spacing(2.0)
-            .boxed(),
-    }
+        None => sized_medium("Unrated", size).style(theme::text::bw).boxed(),
+    };
+
+    container(rating).width(80).boxed()
 }
 
-pub fn ratings_short<'a, Message: 'a>(rating: Option<f32>) -> impl Widget<Message> + 'a {
-    let size = H7;
-    let color = |theme: &Theme| -> text::Style {
-        let color = theme.schema().primary.strong.color;
-        text::Style {
-            color: Some(color),
-            selection: None,
-        }
-    };
-
-    let temp = |rating: f32, star: widget::Text<'a, Theme>| {
-        row([
-            sized_medium(format!("{rating:.1}"), H8),
-            star.size(size).style(color),
-        ])
-        .align_y(Vertical::Center)
-        .spacing(2.0)
-    };
-
-    match rating {
+pub fn ratings_short<'a, Message: 'a>(rating: Option<f32>) -> Element<'a, Message> {
+    match rating.filter(|r| *r > 0.0) {
         Some(rating) => {
             let rating = (rating * 10.0).round() / 10.0;
-            let star = if rating >= 4.5 {
-                icon(STAR)
-            } else {
-                icon(HALF_STAR)
-            };
-
-            temp(rating, star)
-        }
-        None => temp(0.0, icon(UNSTAR)),
-    }
-}
-
-fn progress_icon(progress: f32) -> char {
-    match progress {
-        ..0.15 => PROGRESS_10,
-        0.15..0.3 => PROGRESS_20,
-        0.3..0.5 => PROGRESS_40,
-        0.5..0.7 => PROGRESS_60,
-        0.7..0.85 => PROGRESS_80,
-        x if x < 1.0 => PROGRESS_90,
-        _ => PROGRESS_100,
-    }
-}
-
-fn status_progress<'a, Message: 'a>(
-    status: models::media::Status,
-    progress: f32,
-    color: Option<Color>,
-    primary: bool,
-) -> impl Widget<Message> + 'a {
-    let (value_icon, value) = match status {
-        models::media::Status::Archived => (ARCHIVED, medium("Archived")),
-        _ => {
-            let value = (progress * 1000.0).round() / 10.0;
-            (progress_icon(progress), mono_bold(format!("{value}%")))
-        }
-    };
-
-    let text = value.size(H8).style(move |theme: &Theme| {
-        if color.is_some() {
-            text::Style {
-                color,
-                selection: None,
-            }
-        } else {
-            text::Style {
-                color: if primary {
-                    Some(theme.schema().primary.strong.text)
-                } else {
-                    None
-                },
-                selection: None,
-            }
-        }
-    });
-
-    let icon = icon(value_icon).size(H6).style(move |theme: &Theme| {
-        if color.is_some() {
-            text::Style {
-                color,
-                selection: None,
-            }
-        } else {
-            text::Style {
-                color: if primary {
-                    Some(theme.schema().primary.strong.text)
-                } else {
-                    None
-                },
-                selection: None,
-            }
-        }
-    });
-
-    row([icon, text]).spacing(3.0).align_y(Vertical::Center)
-}
-
-pub fn add_labelled<'a, T, Message: 'a + Clone>(
-    id: T,
-    on_press: impl Fn(T) -> Message + 'a,
-) -> impl Widget<Message> + 'a {
-    let icon = icon(BOOKMARK).size(P);
-
-    let label = sized_medium("Add to collection", H8);
-
-    mouse_area(row!(icon, label).align_y(Vertical::Center).spacing(6.0))
-        .interaction(mouse::Interaction::Pointer)
-        .on_press((on_press)(id))
-}
-
-pub fn synopsis<'a, Message: 'a>(synopsis: &'a str) -> Element<'a, Message> {
-    container(regular(synopsis).ellipsis(text::Ellipsis::End))
-        .clip(true)
-        .height(Length::Fit.max(44.0))
-        .boxed()
-}
-
-pub fn data<'a, Message: 'a>(
-    label: impl text::IntoFragment<'a>,
-    value: impl text::IntoFragment<'a>,
-    unicode: char,
-) -> impl Widget<Message> + 'a {
-    let size = H7;
-    let color = |theme: &Theme| text::Style {
-        color: Some(theme.schema().primary.base.color),
-        selection: None,
-    };
-
-    let value = h7(value).style(color);
-    let icon = icon(unicode).size(size).style(color);
-
-    let value = row!(icon, value).spacing(2.0).align_y(Vertical::Center);
-    let label = sized_medium(label, H8);
-
-    column!(value, label)
-        .align_x(Horizontal::Center)
-        .spacing(0.0)
-}
-
-pub fn draw_collection_tab<'a, Message: 'a + Clone>(
-    collection: &'a SimpleCollection,
-    on_press: impl Fn(CollectionId) -> Message + 'a,
-) -> impl Widget<Message> + 'a {
-    let size = H7;
-    let unicode = Icon::new(collection.icon).unicode();
-    let icon = icon(unicode).size(size);
-    let text = container(medium(&collection.name).size(size))
-        .height(Length::Fit.max(48.0))
-        .width(Length::Fit.max(275));
-
-    button(
-        row!(icon, text)
+            row!(
+                icon(STAR).size(H7).style(theme::text::ps),
+                sized_medium(format!("{rating:.1}"), H8),
+            )
             .align_y(Vertical::Center)
-            .width(Length::Fill)
-            .spacing(8.0),
-    )
-    .padding([8, 12])
-    .on_press((on_press)(collection.id))
-    .style(theme::button::text)
+            .spacing(3.0)
+            .boxed()
+        }
+        None => sized_medium("Unrated", H8).style(theme::text::nw).boxed(),
+    }
 }
 
 pub fn float<'a, Message: 'a>(
@@ -340,6 +173,15 @@ impl Image {
             }
         }
     }
+
+    pub fn handle(&self) -> Option<image::Handle> {
+        match self {
+            Self::Shown { allocation, .. } | Self::Ready { allocation } => {
+                Some(allocation.handle().clone())
+            }
+            Self::Default | Self::Loading(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -360,26 +202,37 @@ pub struct CollectionThumbnail {
 }
 
 impl CollectionThumbnail {
-    pub const HEIGHT: u32 = 250;
-    pub const WIDTH: u32 = 250;
+    pub const HEIGHT: u32 = 200;
+    pub const WIDTH: u32 = Self::HEIGHT;
 
-    pub const CARD_HEIGHT: f32 = CARD_HEIGHT * 0.85;
+    pub const CARD_HEIGHT: f32 = CARD_HEIGHT * 0.9;
     pub const CARD_WIDTH: f32 = Self::CARD_HEIGHT * 0.85;
 
     pub fn new(collection: Collection) -> (Self, Task<CollectionTask>) {
         let id = collection.id;
-        let paths = collection.posters.clone().into_iter().flatten();
+        let paths = collection
+            .posters
+            .clone()
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
 
-        let task = Task::future(async move { collage(paths, Self::WIDTH, Self::HEIGHT) }).and_then(
-            move |collage| {
-                image::allocate(to_handle(collage)).map(move |res| CollectionTask {
-                    id,
-                    kind: CollectionTaskKind::Image(res),
-                })
-            },
-        );
+        let (task, collage) = if paths.is_empty() {
+            (Task::none(), Image::Default)
+        } else {
+            let task = Task::future(async move { collage(paths, Self::WIDTH, Self::HEIGHT) })
+                .and_then(move |collage| {
+                    image::allocate(to_handle(collage)).map(move |res| CollectionTask {
+                        id,
+                        kind: CollectionTaskKind::Image(res),
+                    })
+                });
 
-        let collage = Image::Loading(false);
+            let collage = Image::Loading(false);
+
+            (task, collage)
+        };
+
         (
             Self {
                 collage,
@@ -411,29 +264,15 @@ impl CollectionThumbnail {
     }
 
     pub fn collage<'a, Message: 'a>(&'a self, now: Instant) -> impl Widget<Message> + 'a {
+        let width = Self::WIDTH;
+        let height = Self::HEIGHT;
         match &self.collage {
-            Image::Loading(_) | Image::Default => {
-                let len = self.collection.name.len().min(2);
-                let name = self.collection.name.get(..len).unwrap_or_default();
-
-                let font = display_font();
-                let text = text(name).size(H1 * 2.75).font(font);
-
-                center(text)
-                    .height(Self::HEIGHT)
-                    .width(Self::WIDTH)
-                    .style(move |theme| {
-                        let default = theme::container::dark(theme);
-                        let border = default.border.rounded(IMAGE_RADIUS);
-
-                        container::Style { border, ..default }
-                    })
-                    .boxed()
-            }
+            Image::Loading(_) => skeleton(width, height),
+            Image::Default => self.default(width, height),
             Image::Ready { allocation } => image(allocation.handle())
                 .border_radius(IMAGE_RADIUS)
-                .height(Self::HEIGHT)
-                .width(Self::WIDTH)
+                .height(height)
+                .width(width)
                 .content_fit(ContentFit::Contain)
                 .boxed(),
             Image::Shown {
@@ -441,8 +280,8 @@ impl CollectionThumbnail {
                 fade_in,
             } => image(allocation.handle())
                 .border_radius(IMAGE_RADIUS)
-                .height(Self::HEIGHT)
-                .width(Self::WIDTH)
+                .height(height)
+                .width(width)
                 .content_fit(ContentFit::Contain)
                 .opacity(fade_in.interpolate(0.0, 1.0, now))
                 .scale(fade_in.interpolate(1.2, 1.0, now))
@@ -450,13 +289,35 @@ impl CollectionThumbnail {
         }
     }
 
+    fn default<'a, Message: 'a>(
+        &'a self,
+        width: impl Into<Length>,
+        height: impl Into<Length>,
+    ) -> Element<'a, Message> {
+        let icon = icon(Icon::new(self.collection.icon).unicode())
+            .size(H1 * 2.5)
+            .style(theme::text::bw);
+        let text = sized_medium("No items yet", P).style(theme::text::bw);
+
+        let content = column!(icon, text).spacing(8).align_x(Horizontal::Center);
+
+        center(content)
+            .height(height)
+            .width(width)
+            .style(move |theme| {
+                let default = theme::container::dark(theme);
+                let border = default.border.rounded(IMAGE_RADIUS);
+
+                container::Style { border, ..default }
+            })
+            .boxed()
+    }
+
     pub fn view<'a, Message: 'a + Clone>(
         &'a self,
         on_select: impl Fn(CollectionId) -> Message + 'a,
         now: Instant,
     ) -> impl Widget<Message> + 'a {
-        let width = Self::CARD_WIDTH;
-        let height = Self::CARD_HEIGHT;
         let padding = [3, 6];
 
         let name = {
@@ -468,11 +329,14 @@ impl CollectionThumbnail {
                 .clip(true)
         };
 
+        let width = Self::CARD_WIDTH;
+        let height = Length::Fill;
+
         let img = match &self.collage {
             Image::Ready { allocation } => image(allocation.handle())
                 .border_radius(IMAGE_RADIUS)
-                .width(Self::CARD_WIDTH)
-                .height(Length::Fill)
+                .width(width)
+                .height(height)
                 .content_fit(ContentFit::Fill)
                 .boxed(),
             Image::Shown {
@@ -480,32 +344,18 @@ impl CollectionThumbnail {
                 fade_in,
             } => image(allocation.handle())
                 .border_radius(IMAGE_RADIUS)
-                .width(Self::CARD_WIDTH)
-                .height(Length::Fill)
+                .width(width)
+                .height(height)
                 .content_fit(ContentFit::Fill)
                 .opacity(fade_in.interpolate(0.0, 1.0, now))
                 .scale(fade_in.interpolate(1.2, 1.0, now))
                 .boxed(),
-            Image::Loading(_) | Image::Default => {
-                let len = self.collection.name.len().min(2);
-                let name = self.collection.name.get(..len).unwrap_or_default();
-
-                let font = display_font();
-                let text = text(name).size(H1 * 2.60).font(font);
-
-                center(text)
-                    .clip(true)
-                    .width(Self::CARD_WIDTH)
-                    .height(Length::Fill)
-                    .style(move |theme| {
-                        let default = theme::container::dark(theme);
-                        let border = default.border.rounded(IMAGE_RADIUS);
-
-                        container::Style { border, ..default }
-                    })
-                    .boxed()
-            }
+            Image::Loading(_) => skeleton(width, height),
+            Image::Default => self.default(width, height),
         };
+
+        let width = Self::CARD_WIDTH;
+        let height = Self::CARD_HEIGHT;
 
         let img = container(img).width(width);
 
@@ -520,299 +370,34 @@ impl CollectionThumbnail {
     }
 }
 
-#[derive(Debug)]
-pub struct SearchView {
-    pub item: SearchItem,
-    snippet: markdown::Content,
-    poster: Option<Handle>,
-}
+fn skeleton<'a, Message: 'a>(
+    width: impl Into<Length>,
+    height: impl Into<Length>,
+) -> Element<'a, Message> {
+    container(empty())
+        .width(width)
+        .height(height)
+        .style(|theme: &Theme| {
+            use iced::{gradient, theme::palette::lighten};
+            let border = theme::container::dark(theme).border.rounded(IMAGE_RADIUS);
+            let schema = theme.schema();
 
-impl SearchView {
-    pub fn new(item: SearchItem) -> Self {
-        let poster = match &item.poster {
-            Some(poster) => Some(Handle::from_path(poster)),
-            None => DEFAULT_POSTER.clone(),
-        };
-        Self {
-            snippet: markdown::Content::parse(&item.snippet),
-            item,
-            poster,
-        }
-    }
+            let base = schema.background.weak.color;
 
-    fn poster<'a, Message: 'a>(&self) -> Element<'a, Message> {
-        match &self.poster {
-            Some(handle) => image(handle)
-                .border_radius(IMAGE_RADIUS)
-                .width(56)
-                .height(56)
-                .content_fit(ContentFit::Fill)
-                .boxed(),
-            None => container(empty()).style(theme::container::dark).boxed(),
-        }
-    }
+            let gradient = gradient::Linear::new(std::f32::consts::FRAC_PI_4)
+                .add_stop(0.0, base)
+                .add_stop(0.35, lighten(base, 0.04))
+                .add_stop(0.5, lighten(base, 0.09))
+                .add_stop(0.65, lighten(base, 0.04))
+                .add_stop(1.0, base);
 
-    pub fn view<'a>(
-        &'a self,
-        theme: &Theme,
-        collection: Option<CollectionId>,
-        set_play: bool,
-    ) -> impl Widget<super::HomeMessage> + 'a {
-        use super::HomeMessage;
-
-        let name = {
-            let name = marquee(&self.item.name)
-                .size(H6)
-                .font(mono_bold_font())
-                .style(|theme: &Theme| {
-                    let color = theme.schema().background.strong.text;
-                    text::Style {
-                        color: Some(color),
-                        selection: None,
-                    }
-                })
-                .width(Length::Fill);
-            container(name).clip(true).height(Length::Fit.max(24.0))
-        };
-
-        let snippet = {
-            let settings = markdown::Settings::with_text_size(H7);
-
-            iced::Widget::map(
-                markdown::view(self.snippet.items(), settings, theme.clone()),
-                move |_| HomeMessage::None,
-            )
-        };
-
-        let top = {
-            let size = H8;
-
-            let media = {
-                let media = match &self.item.id {
-                    ItemId::Movie(_) => "#movie",
-                    ItemId::Show(_) => "#show",
-                    ItemId::Season(_) => "#season",
-                    ItemId::Episode(_) => "#episode",
-                };
-
-                sized_regular(media, size)
-                    .font(bold_italic_font())
-                    .style(|theme: &Theme| {
-                        let color = theme.schema().primary.strong.color;
-                        text::Style {
-                            color: Some(color),
-                            selection: None,
-                        }
-                    })
-            };
-
-            let has_tags = !self.item.tags.is_empty();
-            let tags = {
-                let separator = || {
-                    text("•").line_height(0.75).size(H6).style(|theme: &Theme| {
-                        let color = theme.schema().accent.base.color;
-                        text::Style {
-                            color: Some(color),
-                            selection: None,
-                        }
-                    })
-                };
-                let max = 4;
-
-                let tags = self
-                    .item
-                    .tags
-                    .iter()
-                    .take(max)
-                    .flat_map(|tag| {
-                        let text = sized_regular(tag, size).font(bold_italic_font()).style(
-                            |theme: &Theme| {
-                                let color = theme.schema().secondary.strong.color;
-                                text::Style {
-                                    color: Some(color),
-                                    selection: None,
-                                }
-                            },
-                        );
-
-                        [separator(), text]
-                    })
-                    .skip(1);
-
-                row(tags).spacing(6).align_y(Vertical::Center)
-            };
-
-            let vert = (!self.item.tags.is_empty()).then_some({
-                container(rule::vertical(2.0).style(theme::rule::weak))
-                    .height(H8)
-                    .clip(true)
-            });
-
-            if has_tags {
-                row!(media, vert, tags)
-            } else {
-                row!(media)
+            container::Style {
+                background: Some(gradient.into()),
+                border,
+                ..Default::default()
             }
-            .spacing(5.0)
-            .align_y(Vertical::Center)
-        };
-
-        let content = column!(top, name, snippet).spacing(2.0);
-
-        let play = set_play.then(|| {
-            let size = H1;
-            let play = icon(PLAY).size(size).align_x(Horizontal::Center);
-
-            button(play)
-                .on_press(HomeMessage::Play(self.item.id))
-                .style(theme::button::text)
-        });
-
-        let content = row!(self.poster(), content, play)
-            .align_y(Vertical::Center)
-            .spacing(10);
-
-        let content = container(content).width(Length::Fill);
-
-        let on_press = match collection {
-            Some(id) => HomeMessage::AddCollection(self.item.id.into(), id),
-            None => HomeMessage::Goto(self.item.id.into()),
-        };
-
-        button(content)
-            .style(theme::button::subtle)
-            .padding([4, 8])
-            .on_press(on_press)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Icons {
-    Default = 0,
-    Icon1 = 1,
-    Icon2 = 2,
-    Icon3 = 3,
-    Icon4 = 4,
-    Icon5 = 5,
-    Icon6 = 6,
-    Icon7 = 7,
-    Icon8 = 8,
-    Icon9 = 9,
-    Icon10 = 10,
-    Icon11 = 11,
-    Icon12 = 12,
-    Icon13 = 13,
-    Icon14 = 14,
-    Icon15 = 15,
-    Icon16 = 16,
-    Icon17 = 17,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Icon {
-    id: Icons,
-}
-
-impl Icon {
-    pub fn to_u32(self) -> u32 {
-        self.id as u32
-    }
-
-    pub fn playlist() -> u32 {
-        Icons::Icon17 as u32
-    }
-
-    pub fn new(icon: Option<u32>) -> Self {
-        match icon {
-            Some(1) => Self { id: Icons::Icon1 },
-            Some(2) => Self { id: Icons::Icon2 },
-            Some(3) => Self { id: Icons::Icon3 },
-            Some(4) => Self { id: Icons::Icon4 },
-            Some(5) => Self { id: Icons::Icon5 },
-            Some(6) => Self { id: Icons::Icon6 },
-            Some(7) => Self { id: Icons::Icon7 },
-            Some(8) => Self { id: Icons::Icon8 },
-            Some(9) => Self { id: Icons::Icon9 },
-            Some(10) => Self { id: Icons::Icon10 },
-            Some(11) => Self { id: Icons::Icon11 },
-            Some(12) => Self { id: Icons::Icon12 },
-            Some(13) => Self { id: Icons::Icon13 },
-            Some(14) => Self { id: Icons::Icon14 },
-            Some(15) => Self { id: Icons::Icon15 },
-            Some(16) => Self { id: Icons::Icon16 },
-            Some(17) => Self { id: Icons::Icon17 },
-            _ => Self { id: Icons::Default },
-        }
-    }
-
-    pub fn unicode(self) -> char {
-        match self.id {
-            Icons::Default => COLLECTION_ICON,
-            Icons::Icon1 => UNFAVORITE,
-            Icons::Icon2 => MOVIE,
-            Icons::Icon3 => SHOW,
-            Icons::Icon4 => POPCORN,
-            Icons::Icon5 => FILM,
-            Icons::Icon6 => TODO,
-            Icons::Icon7 => SWORD,
-            Icons::Icon8 => HISTORY,
-            Icons::Icon9 => GHOST,
-            Icons::Icon10 => ALIEN,
-            Icons::Icon11 => CROWN,
-            Icons::Icon12 => MASKS,
-            Icons::Icon13 => TELESCOPE,
-            Icons::Icon14 => SOUP,
-            Icons::Icon15 => SPARKLES,
-            Icons::Icon16 => HAMBURGER,
-            Icons::Icon17 => PLAYLIST,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self.id {
-            Icons::Default => "Default",
-            Icons::Icon1 => "Favourites",
-            Icons::Icon2 => "Movies",
-            Icons::Icon3 => "Shows",
-            Icons::Icon4 => "Popcorn",
-            Icons::Icon5 => "Film",
-            Icons::Icon6 => "Watchlist",
-            Icons::Icon7 => "Anime",
-            Icons::Icon8 => "Recent",
-            Icons::Icon9 => "Horror",
-            Icons::Icon10 => "Sci-Fi",
-            Icons::Icon11 => "Top Rated",
-            Icons::Icon12 => "Drama",
-            Icons::Icon13 => "Discovery",
-            Icons::Icon14 => "Comfort",
-            Icons::Icon15 => "Magical",
-            Icons::Icon16 => "Casual",
-            Icons::Icon17 => "Playlist",
-        }
-    }
-
-    pub fn all() -> [Self; 18] {
-        [
-            Self { id: Icons::Default },
-            Self { id: Icons::Icon1 },
-            Self { id: Icons::Icon2 },
-            Self { id: Icons::Icon3 },
-            Self { id: Icons::Icon4 },
-            Self { id: Icons::Icon5 },
-            Self { id: Icons::Icon6 },
-            Self { id: Icons::Icon7 },
-            Self { id: Icons::Icon8 },
-            Self { id: Icons::Icon9 },
-            Self { id: Icons::Icon10 },
-            Self { id: Icons::Icon11 },
-            Self { id: Icons::Icon12 },
-            Self { id: Icons::Icon13 },
-            Self { id: Icons::Icon14 },
-            Self { id: Icons::Icon15 },
-            Self { id: Icons::Icon16 },
-            Self { id: Icons::Icon17 },
-        ]
-    }
+        })
+        .boxed()
 }
 
 pub fn to_color(color: devutils::Color) -> Color {
@@ -871,7 +456,11 @@ impl<'a, T: Copy, Message: 'a + Clone> Card<'a, T, Message> {
 
         let img = card_poster_helper(self.poster, 1.0 + (self.image_zoom * 0.05), now);
 
-        let content = stack![img, overlay].width(width).height(Length::Fill);
+        let scrim = card_scrim();
+
+        let content = stack![img, scrim, overlay]
+            .width(width)
+            .height(Length::Fill);
 
         let selected = self.selected;
         let content = container(column!(content, details))
@@ -932,31 +521,46 @@ pub fn card_overlay<'a, Message: 'a + Clone, T: Media>(
     sample_color: Option<Color>,
     sample_text: Option<Color>,
     icon_inter: f32,
-    unique: impl Widget<Message> + 'a,
+    unique: text::Text<'a, Theme>,
 ) -> Element<'a, Message> {
     let padding = [3, 6];
-    let sample = sample_text;
+    let progress = media.progress();
+    let archived = matches!(media.status(), models::media::Status::Archived);
 
-    let color = move |theme: &Theme| {
-        if sample.is_some() {
-            text::Style {
-                color: sample,
-                selection: None,
+    fn pill<'a, Message: 'a>(content: impl Widget<Message> + 'a) -> impl Widget<Message> {
+        container(content).padding([2, 8]).style(|theme| {
+            let base = theme::container::text_slate(theme);
+
+            container::Style {
+                background: base.background.map(|b| b.scale_alpha(0.75)),
+                border: base.border.rounded(4.0),
+                ..base
             }
-        } else {
-            text::Style {
-                color: Some(theme.schema().primary.strong.text),
-                selection: None,
-            }
-        }
-    };
+        })
+    }
 
     let top = {
-        let progress = status_progress(media.status(), media.progress(), sample, true);
-        let add = mouse_area(icon(BOOKMARK).size(H4).style(color)).on_press((on_add)(media.id()));
+        let size = H8;
+        let badge = if archived {
+            Some(pill(
+                row!(icon(ARCHIVED).size(size), sized_medium("Archived", size))
+                    .spacing(4)
+                    .align_y(Vertical::Center),
+            ))
+        } else if progress >= 0.98 {
+            Some(pill(
+                row!(icon(CHECK).size(size), sized_medium("Watched", size))
+                    .spacing(4)
+                    .align_y(Vertical::Center),
+            ))
+        } else {
+            None
+        };
+
+        let add = mouse_area(pill(icon(ADD).size(P))).on_press((on_add)(media.id()));
 
         container(
-            row!(progress, space::horizontal(), add)
+            row!(badge, space::horizontal(), add)
                 .padding(padding)
                 .width(Length::Fill)
                 .align_y(Vertical::Center),
@@ -964,9 +568,16 @@ pub fn card_overlay<'a, Message: 'a + Clone, T: Media>(
     };
 
     let bottom = {
-        row!(space::horizontal(), unique)
+        let bar = (!archived && media.in_progress()).then(|| {
+            container(widget::progress_bar(0.0..=1.0, progress).girth(3))
+                .padding([0.0, IMAGE_RADIUS])
+        });
+
+        let first = row!(space::horizontal(), unique.style(theme::text::slate))
             .align_y(Vertical::Center)
-            .padding(padding)
+            .padding(padding);
+
+        column!(first, bar).spacing(2)
     };
 
     let play = {
@@ -1033,14 +644,12 @@ pub fn card_title<'a, Message: 'a>(title: &'a str, hovered: bool) -> Element<'a,
         .boxed()
 }
 
-pub fn card_details<'a, Message: 'a>(rating: Option<f32>, release: String) -> Element<'a, Message> {
-    let ratings = ratings(rating, true);
-    let release = {
-        let release = sized_medium(release, H8);
-        let icon = icon(CALENDAR).size(H7);
-
-        row([icon, release]).align_y(Vertical::Center).spacing(3.0)
-    };
+pub fn card_details<'a, Message: 'a>(
+    rating: Option<f32>,
+    release: Option<String>,
+) -> Element<'a, Message> {
+    let ratings = ratings_short(rating);
+    let release = release.map(|release| sized_medium(release, H8));
 
     row!(ratings, space::horizontal(), release)
         .width(Length::Fill)
@@ -1068,14 +677,6 @@ pub fn card_poster_helper<'a, Message: 'a>(
             .content_fit(ContentFit::Fill)
     };
 
-    let empty = || {
-        container(empty())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(theme::container::dark)
-            .boxed()
-    };
-
     match poster {
         Image::Ready { allocation } => view(allocation.handle()).boxed(),
         Image::Shown {
@@ -1084,204 +685,37 @@ pub fn card_poster_helper<'a, Message: 'a>(
         } => view(allocation.handle())
             .opacity(fade_in.interpolate(0.0, 1.0, now))
             .scale(scale * fade_in.interpolate(1.15, 1.0, now))
-            .boxed()
-            ,
-        // todo: Could make this a linear gradient skeleton
-        Image::Loading(_) => empty(),
+            .boxed(),
+        Image::Loading(_) => skeleton(Length::Fill, Length::Fill),
         Image::Default => match DEFAULT_POSTER.as_ref() {
             Some(handle) => view(handle).boxed(),
-            _ => empty(),
+            _ => skeleton(Length::Fill, Length::Fill),
         },
     }
 }
 
-pub struct List<'a, T, Message> {
-    pub selected: bool,
-    pub poster: &'a Image,
-    pub item: T,
-    pub title: Element<'a, Message>,
-    pub ratings: Option<Element<'a, Message>>,
-    pub synopsis: Option<Element<'a, Message>>,
-    pub bottom: Option<Element<'a, Message>>,
-    pub overlay: Option<Element<'a, Message>>,
-}
+pub fn card_scrim<'a, Message: 'a>() -> impl Widget<Message> + 'a {
+    use iced::{Color, gradient::Linear};
 
-impl<'a, T: Copy, Message: 'a + Clone> List<'a, T, Message> {
-    pub fn view(
-        self,
-        now: Instant,
-        on_select: impl Fn(T) -> Message + 'a,
-        on_hover: impl Fn(T, bool) -> Message + 'a,
-        on_show: impl Fn(T, bool) -> Message + 'a,
-        on_play: impl Fn(T) -> Message + 'a,
-    ) -> impl Widget<Message> + 'a {
-        let details = row!(
-            column!(
-                self.title,
-                self.ratings.unwrap_or_else(empty),
-                self.synopsis.unwrap_or_else(empty),
-                self.bottom.unwrap_or_else(empty)
-            )
-            .spacing(10)
-        )
-        .height(Length::Fill)
-        .align_y(Vertical::Center);
+    let fade = container(space())
+        .width(Length::Fill)
+        .height(Length::FillPortion(2))
+        .style(|_| {
+            let gradient = Linear::new(0.0)
+                .add_stop(0.0, Color::BLACK.scale_alpha(0.75))
+                .add_stop(0.2, Color::BLACK.scale_alpha(0.5))
+                .add_stop(0.4, Color::BLACK.scale_alpha(0.25))
+                .add_stop(1.0, Color::TRANSPARENT);
 
-        let details = container(details)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .padding([5, 10]);
-
-        let img = container(card_poster_helper(self.poster, 1.0, now)).width(LIST_WIDTH * 1.75);
-        let img = mouse_area(img)
-            .interaction(iced::mouse::Interaction::Pointer)
-            .on_press((on_play)(self.item));
-
-        let img = match self.overlay {
-            Some(overlay) => stack![img, overlay].boxed(),
-            None => img.boxed(),
-        };
-
-        let content = row!(img, details)
-            .align_y(Vertical::Center)
-            .height(LIST_HEIGHT);
-
-        let selected = self.selected;
-        let content = button(content)
-            .padding(10)
-            .style(move |theme, status| {
-                let default = theme::button::subtle_inv(theme, status);
-                let border = default.border;
-                let border = if selected {
-                    border
-                        .width(SELECTED_WIDTH)
-                        .color(theme.schema().primary.strong.color)
-                } else {
-                    border
-                };
-
-                button::Style { border, ..default }
-            })
-            .on_press((on_select)(self.item));
-
-        let content = mouse_area(content)
-            .on_exit((on_hover)(self.item, false))
-            .on_enter((on_hover)(self.item, true));
-
-        let content = item_sensor(
-            content,
-            (on_show)(self.item, true),
-            (on_show)(self.item, false),
-        );
-
-        content
-    }
-}
-
-pub fn list_overlay<'a, Message: 'a + Clone>(
-    sample_color: Option<Color>,
-    sample_text: Option<Color>,
-    icon_inter: f32,
-) -> Element<'a, Message> {
-    responsive(move |parent| {
-        let main = parent.width.min(parent.height);
-        let size = (main * 0.25).max(45.0);
-
-        let play = icon(PLAY).size(size).style(move |_| {
-            let color = sample_text.unwrap_or(Color::WHITE).scale_alpha(icon_inter);
-            text::Style {
-                color: Some(color),
-                selection: None,
+            container::Style {
+                background: Some(gradient.into()),
+                ..Default::default()
             }
         });
 
-        let play = container(play)
-            .width(size * 1.25)
-            .height(size * 1.25)
-            .align_x(Horizontal::Center)
-            .align_y(Vertical::Center)
-            .style(move |_| {
-                let default = container::background(sample_color.unwrap_or(Color::BLACK));
-                let background = default
-                    .background
-                    .map(|background| background.scale_alpha(icon_inter));
-                let border = default.border.rounded(size * 2.0);
-
-                container::Style {
-                    border,
-                    background,
-                    ..default
-                }
-            });
-
-        row!(space::horizontal(), play, space::horizontal())
-            .height(Length::FillPortion(2))
-            .width(Length::Fill)
-            .align_y(Vertical::Center)
-    })
-    .boxed()
-
-    // let play = icon(PLAY)
-    //     .size(size)
-    //     .align_x(Horizontal::Center)
-    //     .height(size)
-    //     .style(move |_| {
-    //         let color = Color::WHITE.scale_alpha(icon_inter);
-    //         text::Style { color: Some(color) }
-    //     });
-
-    // let play = center(play)
-    //     .width(icon_inter * size)
-    //     .height(icon_inter * size)
-    //     .style(move |theme| {
-    //         let default = styles::container::dark(theme);
-    //         let background = default
-    //             .background
-    //             .map(|background| background.scale_alpha(icon_inter));
-    //         let border = default.border.rounded(IMAGE_RADIUS);
-    //
-    //         container::Style {
-    //             border,
-    //             background,
-    //             ..default
-    //         }
-    //     });
-    //
-    // row!(space::horizontal(), play, space::horizontal())
-    //     .height(Length::Fill)
-    //     .width(Length::Fill)
-    //     .align_y(Vertical::Center)
-    //     .into()
-}
-
-pub fn list_title<'a, Message: 'a>(title: &'a str, hovered: bool) -> Element<'a, Message> {
-    marquee(title)
-        .toggle(hovered)
-        .size(H6)
-        .font(medium_font())
-        .height(24.0)
-        .boxed()
-}
-
-pub fn list_bottom<'a, T, Message: 'a + Clone>(
-    id: T,
-    status: models::media::Status,
-    progress: f32,
-    duration: String,
-    unique: impl Widget<Message> + 'a,
-    on_add: impl Fn(T) -> Message + 'a,
-) -> Element<'a, Message> {
-    row!(
-        self::status_progress(status, progress, None, false),
-        self::duration(duration),
-        unique,
-        space::horizontal(),
-        add_labelled(id, on_add)
-    )
-    .spacing(20.0)
-    .align_y(Vertical::Center)
-    .width(Length::Fill)
-    .boxed()
+    column![space::vertical().height(Length::FillPortion(4)), fade]
+        .width(Length::Fill)
+        .height(Length::Fill)
 }
 
 pub struct Compact<'a, T, Message> {
@@ -1301,7 +735,6 @@ impl<'a, T: Copy, Message: 'a + Clone> Compact<'a, T, Message> {
         now: Instant,
         on_hover: impl Fn(T, bool) -> Message + 'a,
         on_show: impl Fn(T, bool) -> Message + 'a,
-        on_add: Message,
         on_select: Message,
         on_play: Message,
     ) -> impl Widget<Message> + 'a {
@@ -1312,27 +745,23 @@ impl<'a, T: Copy, Message: 'a + Clone> Compact<'a, T, Message> {
         let duration = self.duration.unwrap_or_else(empty);
         let recent = self.recent.unwrap_or_else(empty);
 
-        let add = sized_button(ADD_COLLECTION, H7 * RATIO)
-            .on_press(on_add)
-            .padding(0);
-
         let selected = self.selected;
         let content = button(
-            row!(img, name, ratings, progress, duration, recent, add)
-                .spacing(20.0)
+            row!(img, name, ratings, progress, duration, recent)
+                .spacing(24.0)
                 .align_y(Vertical::Center),
         )
-        .padding([6, 6])
+        .padding(6)
         .on_press(on_select)
         .style(move |theme, status| {
             let default = theme::button::subtle_inv(theme, status);
-            let border = default.border;
+            let border = default.border.width(1.0);
             let border = if selected {
                 border
                     .width(SELECTED_WIDTH)
                     .color(theme.schema().primary.strong.color)
             } else {
-                border
+                border.color(theme.schema().background.weak.color)
             };
 
             button::Style { border, ..default }
@@ -1356,23 +785,15 @@ pub fn compact_poster<'a, Message: 'a + Clone>(
     now: Instant,
     on_play: Message,
 ) -> impl Widget<Message> + 'a {
-    let width = 56.0;
-
-    let img: Element<'a, Message> = {
+    let img = {
+        let width = 44.0;
+        let height = width * 3.0 / 2.0;
         let view = move |handle: &Handle| {
             image(handle)
                 .border_radius(IMAGE_RADIUS)
                 .width(width)
-                .height(width)
+                .height(height)
                 .content_fit(ContentFit::Cover)
-        };
-
-        let empty = || {
-            container(empty())
-                .width(width)
-                .height(width)
-                .style(theme::container::dark)
-                .boxed()
         };
 
         match poster {
@@ -1386,9 +807,9 @@ pub fn compact_poster<'a, Message: 'a + Clone>(
                 .boxed(),
             Image::Default => match DEFAULT_POSTER.as_ref() {
                 Some(handle) => view(handle).boxed(),
-                None => empty(),
+                None => skeleton(width, width),
             },
-            Image::Loading(_) => empty(),
+            Image::Loading(_) => skeleton(width, width),
         }
     };
 
@@ -1418,26 +839,47 @@ pub fn compact_title<'a, Message: 'a + Clone>(
 pub fn compact_progress<'a, Message: 'a>(
     status: models::media::Status,
     progress: f32,
+    in_progress: bool,
 ) -> Element<'a, Message> {
+    let size = H7;
+
     let text = match status {
-        models::media::Status::Archived => medium("Archived"),
+        models::media::Status::Archived => sized_medium("Archived", size)
+            .style(theme::text::bw)
+            .boxed(),
         _ => {
-            let progress = (progress * 1000.0).round() / 10.0;
-            mono_bold(format!("{}%", progress))
+            if in_progress {
+                let slider = widget::progress_bar(0.0..=1.0, progress).girth(3);
+
+                let progress = mono_bold(format!("{:.0}%", progress * 100.0)).size(size);
+
+                row!(slider, progress)
+                    .align_y(Vertical::Center)
+                    .spacing(8)
+                    .boxed()
+            } else {
+                if progress > 0.98 {
+                    sized_medium("Watched", size)
+                        .style(theme::text::suw)
+                        .boxed()
+                } else {
+                    sized_medium("Unwatched", size)
+                        .style(theme::text::bw)
+                        .boxed()
+                }
+            }
         }
-    }
-    .size(H7);
+    };
 
     container(text)
         .align_y(Vertical::Center)
-        .align_x(Horizontal::Right)
-        .width(32.0)
+        .width(150.0)
         .boxed()
 }
 
 pub fn compact_duration<'a, Message: 'a>(duration: String) -> Element<'a, Message> {
     container(sized_medium(duration, H7))
-        .width(72.0)
+        .width(76.0)
         .height(24.0)
         .align_x(Horizontal::Right)
         .align_y(Vertical::Center)
@@ -1445,7 +887,7 @@ pub fn compact_duration<'a, Message: 'a>(duration: String) -> Element<'a, Messag
 }
 
 pub fn compact_recent<'a, Message: 'a>(recent: Option<String>) -> Element<'a, Message> {
-    let recent = recent.unwrap_or(String::from("--:--"));
+    let recent = recent.unwrap_or(String::from("Never"));
 
     container(sized_medium(recent, H7))
         .height(24.0)
@@ -1491,19 +933,6 @@ pub fn image_poster<'a, Message: 'a>(
             .content_fit(fit)
     };
 
-    let empty = move || {
-        container(empty())
-            .height(height)
-            .width(width)
-            .style(move |theme| {
-                let default = theme::container::dark(theme);
-                let border = default.border.rounded(IMAGE_RADIUS);
-
-                container::Style { border, ..default }
-            })
-            .boxed()
-    };
-
     match poster {
         Image::Ready { allocation } => view(allocation.handle()).boxed(),
         Image::Shown {
@@ -1513,367 +942,12 @@ pub fn image_poster<'a, Message: 'a>(
             .opacity(fade_in.interpolate(0.0, 1.0, now))
             .scale(fade_in.interpolate(1.2, 1.0, now))
             .boxed(),
-        Image::Loading(_) => empty(),
+        Image::Loading(_) => skeleton(width, height),
         Image::Default => match DEFAULT_POSTER.as_ref() {
             Some(handle) => view(handle).boxed(),
-            _ => empty(),
+            _ => skeleton(width, height),
         },
     }
-}
-
-pub fn page_image<'a, Message: 'a>(
-    f: impl Fn(f32, f32) -> Element<'a, Message> + 'a,
-) -> widget::Responsive<'a, Element<'a, Message>> {
-    responsive(move |size| {
-        let img_height = size.height * 0.85;
-        let ratio = 2.0 / 3.0;
-        f(img_height * ratio, img_height)
-    })
-    .width(Length::Shrink)
-}
-
-pub fn page_tags<'a, Message: 'a + Clone, T: text::IntoFragment<'a>>(
-    values: impl IntoIterator<Item = (T, Option<Message>)>,
-) -> widget::Row<impl Widget<Message> + 'a> {
-    let separator = || text("•").line_height(1.0).size(H7).boxed();
-
-    let values = values
-        .into_iter()
-        .flat_map(|(value, message)| {
-            let value = text(value).size(H8).font(bold_italic_font());
-
-            let value = match message {
-                Some(message) => button(value)
-                    .padding(0)
-                    .style(theme::button::text_primary)
-                    .on_press(message)
-                    .boxed(),
-                None => value.boxed(),
-            };
-
-            [separator(), value]
-        })
-        .skip(1);
-
-    row(values).spacing(4).align_y(Vertical::Center)
-}
-
-pub fn page_header<'a, Message: 'a + Clone>(
-    header: impl Widget<Message> + 'a,
-    on_play: Message,
-    on_collection: Message,
-    on_edit: Message,
-    rescan: Option<Message>,
-) -> widget::Row<impl Widget<Message> + 'a> {
-    let actions = {
-        let size = H2;
-
-        let play = button(icon(PLAY).size(size))
-            .style(theme::button::text_primary)
-            .padding(0)
-            .on_press(on_play);
-        let play = tooltip(play, "Play");
-
-        let scan = rescan.map(|msg| {
-            let scan = button(icon(REFRESH).size(size / RATIO))
-                .style(theme::button::text)
-                .padding(0)
-                .on_press(msg);
-            tooltip(scan, "Rescan files")
-        });
-
-        let collection = button(icon(ADD_COLLECTION).size(size))
-            .style(theme::button::text)
-            .padding(0)
-            .on_press(on_collection);
-        let collection = tooltip(collection, "Add to collection");
-
-        let config = button(icon(VIDEO_CONFIG).size(size / RATIO))
-            .style(theme::button::text)
-            .padding(0)
-            .on_press(on_edit);
-        let config = tooltip(config, "Edit");
-
-        row!(play, scan, collection, config)
-            .align_y(Vertical::Center)
-            .spacing(16)
-    };
-
-    row!(
-        header,
-        container(actions)
-            .align_x(Horizontal::Right)
-            .width(Length::Fit)
-    )
-    .align_y(Vertical::Center)
-    .spacing(16)
-}
-
-pub fn page_details<'a, Message: 'a>(
-    rating: Option<f32>,
-    release: impl text::IntoFragment<'a>,
-    unique: impl text::IntoFragment<'a>,
-) -> widget::Row<impl Widget<Message> + 'a> {
-    let vert = || container(rule::vertical(2.0)).height(H8).clip(true);
-
-    let rating = ratings_short(rating);
-    let release = sized_medium(release, H7);
-    let duration = sized_medium(unique, H7);
-
-    row!(release, vert(), rating, vert(), duration)
-        .spacing(8)
-        .align_y(Vertical::Center)
-}
-
-pub fn page_title<'a, Message: 'a>(
-    top: impl Widget<Message> + 'a,
-    title: impl text::IntoFragment<'a>,
-    details: impl Widget<Message> + 'a,
-    status: models::media::Status,
-) -> widget::Column<impl Widget<Message> + 'a> {
-    let title = sized_bold(title, H3)
-        .width(Length::FillPortion(10))
-        .selectable(true)
-        .height(32);
-
-    let status = if matches!(status, models::media::Status::Archived) {
-        Some(sized_medium("Archived", H8))
-    } else {
-        None
-    };
-
-    column!(top, title, details, status).spacing(4.0)
-}
-
-pub fn page_overview<'a, Message: 'a>(
-    overview: impl text::IntoFragment<'a>,
-) -> widget::Container<'a, impl Widget<Message>, Theme> {
-    let synopsis = regular(overview).selectable(true);
-
-    container(scrollable(synopsis).spacing(4.0))
-        .width(Length::Fit.max(750))
-        .height(Length::Fit.max(500))
-}
-
-pub fn page_video<'a, Message: 'a>(
-    video: Option<&'a VideoInfo>,
-    audio: Option<&'a Audio>,
-    subtitle: Option<&'a Subtitle>,
-) -> widget::Column<impl Widget<Message> + 'a> {
-    if video.is_none() && audio.is_none() && subtitle.is_none() {
-        return column!();
-    }
-
-    let size = P;
-
-    let info = |value: String| sized_medium(value, size / RATIO);
-
-    let video = video.map(|video| {
-        let title = sized_medium("Video", size);
-
-        let resolution =
-            (video.height > 0).then(|| info(format!("Resolution: {}", video.resolution())));
-
-        let codec = video
-            .codec
-            .as_deref()
-            .map(|codec| info(format!("Codec: {codec}")));
-
-        let framerate =
-            (video.framerate > 0.0).then(|| info(format!("Framerate: {:.0}", video.framerate)));
-
-        let info = column!(resolution, codec, framerate)
-            .spacing(4)
-            .padding(Padding::new(0.0).left(12));
-
-        column!(title, info).spacing(8)
-    });
-
-    let audio = audio.map(|audio| {
-        let title = sized_medium("Audio", size);
-
-        let codec = audio
-            .codec
-            .as_deref()
-            .map(|codec| info(format!("Codec: {codec}")));
-
-        let lang = audio
-            .lang
-            .as_deref()
-            .map(|lang| info(format!("Language: {lang}")));
-
-        let bitrate = (audio.bitrate > 0).then(|| {
-            info(format!(
-                "Bitrate: {:.2} kbps",
-                audio.bitrate as f32 / 1000.0
-            ))
-        });
-
-        let info = column!(lang, codec, bitrate)
-            .spacing(4)
-            .padding(Padding::new(0.0).left(12));
-
-        column!(title, info).spacing(8)
-    });
-
-    let subtitle = subtitle.map(|sub| {
-        let title = sized_medium("Subtitle", size);
-
-        let name = info(format!("Title: {}", sub.title));
-        let lang = info(format!("Language: {}", sub.lang));
-
-        let (kind, path) = match &sub.kind {
-            registry::models::SubtitleKind::Embedded => ("Embedded", None),
-            registry::models::SubtitleKind::Loaded { path, .. } => ("Loaded", Some(path)),
-        };
-
-        let kind = info(format!("Kind: {kind}"));
-
-        let path = path.map(|path| {
-            let name = info("Path: ".to_string());
-            let path = trim_path(path, 3);
-            let path = marquee(path).size(size / typo::RATIO);
-
-            row!(name, path).spacing(2).align_y(Vertical::Center)
-        });
-
-        let info = column!(name, lang, kind, path)
-            .spacing(4)
-            .padding(Padding::new(0.0).left(12));
-
-        column!(title, info).spacing(8)
-    });
-
-    column!(video, audio, subtitle).spacing(12)
-}
-
-pub fn page_collections<'a, Message: 'a + Clone>(
-    mut memberships: Peekable<impl Iterator<Item = &'a SimpleCollection>>,
-    goto: impl Fn(CollectionId) -> Message + 'a + Clone,
-) -> widget::Column<impl Widget<Message> + 'a> {
-    let size = P;
-
-    if memberships.peek().is_some() {
-        let title = sized_medium("Collections", size);
-        let collections =
-            memberships.map(|collection| draw_collection_tab(collection, goto.clone()));
-
-        let content = column(collections).spacing(4.0).width(Length::Fill);
-        let collections = container(scrollable(content).spacing(4.0)).height(Length::Fit.max(300));
-
-        column!(title, collections).spacing(8)
-    } else {
-        column!()
-    }
-}
-
-pub fn page_nav<'a, Message: 'a + Clone>(
-    on_prev: Option<Message>,
-    on_next: Message,
-) -> widget::Row<impl Widget<Message> + 'a> {
-    let size = H3;
-    let color = |theme: &Theme| text::Style {
-        color: Some(theme.schema().primary.base.color),
-        selection: None,
-    };
-
-    let prev = button(icon(CHEV_RIGHT).size(size).style(color))
-        .style(theme::button::subtle_2)
-        .on_press_maybe(on_prev);
-
-    let next = button(icon(CHEV_LEFT).size(size).style(color))
-        .style(theme::button::subtle_2)
-        .on_press(on_next);
-
-    row!(space::horizontal(), prev, next, space::horizontal())
-        .spacing(40)
-        .align_y(Vertical::Center)
-}
-
-pub fn page_data<'a, Message: 'a>(
-    added: String,
-    count: u32,
-    progress: f32,
-    recent: Option<String>,
-    comments: u32,
-    unique: Option<(&'a str, impl text::IntoFragment<'a>, char)>,
-) -> widget::Column<impl Widget<Message> + 'a> {
-    let title = sized_medium("Statistics", P);
-
-    let content = {
-        let added = data("Date Added", added, CALENDAR);
-
-        let count = data("Watch Count", count, EYE);
-
-        let progress = (progress * 1000.0).round() / 10.0;
-        let progress = data("Watch Progress", format!("{:.1}%", progress), HOURGLASS);
-
-        let recent = data(
-            "Recent Watch",
-            recent.unwrap_or(String::from(" --:--:--")),
-            CALENDAR,
-        );
-
-        let comments = data("Comments", comments, NUMBER);
-
-        let unique = unique.map(|(label, value, icon)| data(label, value, icon));
-
-        let c1 = column!(added, recent)
-            .align_x(Horizontal::Center)
-            .spacing(20.0);
-        let c2 = column!(count, comments)
-            .align_x(Horizontal::Center)
-            .spacing(20.0);
-        let c3 = column!(progress, unique)
-            .align_x(Horizontal::Center)
-            .spacing(20.0);
-
-        row!(c1, c2, c3).spacing(40).width(500)
-    };
-
-    column!(title, content).spacing(12)
-}
-
-pub fn page_layout<'a, Message: 'a>(
-    content: impl Widget<Message> + 'a,
-    img: impl Widget<Message> + 'a,
-    scroll: &Scroll,
-    on_scroll: impl Fn(scrollable::Scroll) -> Message + 'a,
-) -> impl Widget<Message> + 'a {
-    let h_padding = 40.0;
-    let r_padding_inner = 35.0;
-
-    let content = container(content).padding(Padding::ZERO.left(40.0).right(r_padding_inner));
-
-    let content = scrollable(content)
-        .auto_scroll(true)
-        .spacing(8.0)
-        .id(scroll.id.clone())
-        .on_scroll(on_scroll);
-
-    let content = row!(img, content).spacing(0);
-
-    container(content)
-        .padding(
-            Padding::new(20.0)
-                .left(h_padding)
-                .right(h_padding - r_padding_inner),
-        )
-        .height(Length::FillPortion(4))
-        .width(Length::Fill)
-        .style(|theme| {
-            let default = theme::container::bw(theme);
-            let border = default.border.rounded(0);
-            let background = default
-                .background
-                .map(|background| background.scale_alpha(0.85));
-
-            container::Style {
-                background,
-                border,
-                ..default
-            }
-        })
 }
 
 pub fn item_sensor<'a, Message: 'a + Clone, W: Widget<Message> + 'a>(

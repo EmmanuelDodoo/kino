@@ -77,6 +77,14 @@ impl Comp {
             Self::Greater => x > y,
         }
     }
+
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Less => "less than",
+            Self::Equal => "equal to",
+            Self::Greater => "greater than",
+        }
+    }
 }
 
 impl Display for Comp {
@@ -358,7 +366,7 @@ impl Filter {
             .flatten()
             .collect::<Vec<_>>();
 
-        Some(query.join(&format!(" {} ", mode)))
+        Some(format!("({})", query.join(&format!(" {} ", mode))))
     }
 
     fn _filter<T: Media>(&self, media: &T) -> bool {
@@ -459,7 +467,7 @@ pub mod comments {
 
             let query = [added, timestamp].into_iter().flatten().collect::<Vec<_>>();
 
-            Some(query.join(&format!(" {mode} ")))
+            Some(format!("({})", query.join(&format!(" {} ", mode))))
         }
     }
 }

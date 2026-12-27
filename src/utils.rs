@@ -2,11 +2,13 @@ use std::path::{Path, PathBuf};
 
 use crate::config::SubtitleDescription;
 pub use length::InterpolableLength;
+pub mod collection_add;
 pub mod icons;
+pub mod search;
 pub mod typo;
 use crate::theme::{self, Theme};
 use crate::{Element, Widget};
-use iced::widget::Button;
+pub use scrollable::scrollable;
 pub use tooltip::tooltip;
 
 pub fn scroll_to<T>(
@@ -16,7 +18,7 @@ pub fn scroll_to<T>(
     iced::widget::operation::scrollable::scroll_to(
         id,
         offset,
-        iced::widget::operation::Animation::Smooth,
+        iced::widget::operation::Animation::Instant,
     )
 }
 
@@ -31,29 +33,54 @@ pub fn empty<'a, Message: 'a>() -> Element<'a, Message> {
     iced::widget::Space::new().width(0).height(0).boxed()
 }
 
-pub fn save_btn<'a, Message: 'a + Clone>() -> Button<'a, Message, impl Widget<Message>, Theme> {
-    iced::widget::button(typo::medium("Save")).style(theme::styles::button::primary)
+pub trait Optional<T: Sized> {
+    fn option(self) -> Option<T>;
 }
 
-pub fn delete_btn<'a, Message: 'a + Clone>(
-    label: &'a str,
-) -> Button<'a, Message, impl Widget<Message>, Theme> {
-    use iced::widget::{button, row};
+impl<T: Sized> Optional<T> for T {
+    fn option(self) -> Option<T> {
+        Some(self)
+    }
+}
 
-    button(
-        row!(
-            icons::icon(icons::DELETE).size(typo::P),
-            typo::sized_medium(label, typo::H7)
-        )
-        .spacing(10.0)
-        .align_y(iced::alignment::Vertical::Center),
+impl<T: Sized + Optional<T>> Optional<T> for Option<T> {
+    fn option(self) -> Option<T> {
+        self
+    }
+}
+
+pub fn dialog_actions<'a, Message: 'a + Clone>(
+    save_msg: impl Optional<Message>,
+    cancel_msg: impl Optional<Message>,
+) -> impl Widget<Message> + 'a {
+    use iced::widget::button;
+
+    let save = button(typo::medium("Save"))
+        .style(theme::styles::button::primary)
+        .on_press_maybe(save_msg.option());
+    let cancel = button(typo::medium("Cancel"))
+        .style(theme::styles::button::neutral)
+        .on_press_maybe(cancel_msg.option());
+
+    dialog_buttons(save, cancel)
+}
+
+pub fn dialog_buttons<'a, Message: 'a + Clone, P: Widget<Message> + 'a, C: Widget<Message> + 'a>(
+    primary: iced::widget::Button<'a, Message, P, Theme>,
+    cancel: iced::widget::Button<'a, Message, C, Theme>,
+) -> impl Widget<Message> + 'a {
+    use iced::widget::{row, space};
+    let padding = [6, 12];
+
+    row!(
+        space::horizontal(),
+        cancel.padding(padding),
+        primary.padding(padding),
+        space::horizontal()
     )
-    .padding([6, 12])
-    .style(theme::styles::button::danger)
-}
-
-pub fn cancel_btn<'a, Message: 'a + Clone>() -> Button<'a, Message, impl Widget<Message>, Theme> {
-    iced::widget::button(typo::medium("Cancel")).style(theme::styles::button::secondary)
+    .spacing(60)
+    .width(iced::Length::Fill)
+    .align_y(iced::alignment::Vertical::Center)
 }
 
 pub fn path_container<'a, Message>(
@@ -61,8 +88,16 @@ pub fn path_container<'a, Message>(
     text_size: f32,
     rtl: bool,
 ) -> iced::widget::Container<'a, impl Widget<Message>, Theme> {
+    use iced::widget::text;
+    let ellipsis = if rtl {
+        text::Ellipsis::Start
+    } else {
+        text::Ellipsis::End
+    };
+
     let path = widgets::marquee(path)
         .size(text_size)
+        .ellipsis(ellipsis)
         .font(typo::mono_font())
         .direction(rtl);
 
@@ -75,7 +110,7 @@ pub fn path_container<'a, Message>(
 
             iced::widget::container::Style { border, ..default }
         })
-        .padding([2, 6])
+        .padding([4, 8])
 }
 
 pub fn modal_container<'a, Message: 'a>(
@@ -86,7 +121,15 @@ pub fn modal_container<'a, Message: 'a>(
 
     container(content)
         .padding([8, 12])
-        .style(theme::styles::container::bb)
+        .style(|theme: &Theme| {
+            let schema = theme.schema();
+            let base = theme::styles::container::bb(theme);
+
+            container::Style {
+                border: base.border.width(0.75).color(schema.neutral.weak.color),
+                ..base
+            }
+        })
         .clip(true)
         .align_y(Vertical::Center)
         .align_x(Horizontal::Center)
@@ -118,19 +161,105 @@ pub fn picklist_handle(size: f32) -> iced::widget::pick_list::Handle {
 }
 
 pub fn input_actions<'a, Message: 'a + Clone>(
-    increase: Message,
-    decrease: Message,
-) -> Element<'a, Message> {
-    let incr = iced::widget::button(icons::icon(icons::CHEV_UP).size(12))
-        .padding([2, 2])
-        .style(theme::button::subtle_inv)
-        .on_press(increase);
-    let decr = iced::widget::button(icons::icon(icons::CHEV_DOWN).size(12))
-        .padding([2, 2])
-        .style(theme::button::subtle_inv)
-        .on_press(decrease);
+    value: impl iced::widget::text::IntoFragment<'a>,
+    sub: impl Optional<Message>,
+    add: impl Optional<Message>,
+    size: f32,
+) -> impl Widget<Message> + 'a {
+    use iced::Length;
+    use iced::alignment::{Horizontal, Vertical};
+    use iced::widget::{button, container, row, rule};
+    use typo::*;
 
-    iced::widget::column!(incr, decr).spacing(2.0).boxed()
+    let style = |theme: &Theme, status: button::Status| {
+        let base = theme::button::subtle_inv(theme, status);
+
+        button::Style {
+            background: None,
+            ..base
+        }
+    };
+
+    let vert = || rule::vertical(1.15).boxed();
+
+    let padding = [3, 8];
+    let sub = button(sized_medium("-", size))
+        .padding(padding)
+        .style(style)
+        .on_press_maybe(sub.option())
+        .boxed();
+    let add = button(sized_medium("+", size))
+        .padding(padding)
+        .style(style)
+        .on_press_maybe(add.option())
+        .boxed();
+
+    let value = container(sized_medium(value, size / typo::RATIO))
+        .align_x(Horizontal::Center)
+        .padding([4, 10])
+        .width(Length::Fit.min(56))
+        .boxed();
+
+    let content = [sub, vert(), value, vert(), add];
+
+    let content = row(content).align_y(Vertical::Center);
+
+    segment_container(content)
+}
+
+pub fn sample_colors<'a, Message: 'a + Clone>(
+    samples: impl IntoIterator<Item = iced::Color>,
+    on_press: impl Fn(String) -> Message + 'a,
+    current: Option<iced::Color>,
+    size: u32,
+) -> impl Widget<Message> + 'a {
+    use iced::{
+        Color,
+        alignment::Vertical,
+        widget::{button, container, row, space},
+    };
+
+    let is_equal = move |value: Color| {
+        current
+            .map(|current| Color { a: 1.0, ..current } == Color { a: 1.0, ..value })
+            .unwrap_or_default()
+    };
+
+    let samples =
+        samples.into_iter().map(|color| {
+            button(
+                container(container(space()).width(size).height(size).style(
+                    move |theme: &Theme| {
+                        let default = theme::container::text(theme);
+
+                        container::Style {
+                            background: Some(color.into()),
+                            ..default
+                        }
+                    },
+                ))
+                .padding(3)
+                .style(move |theme| {
+                    if is_equal(color) {
+                        let default = theme::container::text(theme);
+                        let border = default
+                            .border
+                            .width(1.0)
+                            .rounded(default.border.radius * 1.414)
+                            .color(theme.schema().primary.base.color);
+
+                        container::Style { border, ..default }
+                    } else {
+                        theme::container::transparent(theme)
+                    }
+                }),
+            )
+            .padding(0)
+            .style(theme::button::text)
+            .on_press(on_press(color.to_string()))
+        });
+
+    row(samples).align_y(Vertical::Center).spacing(6)
 }
 
 pub fn trim_path(path: &Path, components: usize) -> String {
@@ -149,8 +278,9 @@ pub fn trim_path(path: &Path, components: usize) -> String {
 pub fn draw_subtitles<'a, Message: 'a>(
     subtitles: &'a str,
     description: &'a SubtitleDescription,
+    scale: f32,
 ) -> impl Widget<Message> + 'a {
-    use iced::alignment::Vertical;
+    use iced::alignment::{Horizontal, Vertical};
     use iced::font::Font;
     use iced::widget::container;
 
@@ -161,28 +291,149 @@ pub fn draw_subtitles<'a, Message: 'a>(
         background_color,
     } = description;
 
+    let size = ((*size as f32) * scale).max(5.0);
     let font = Font::with_family(font.as_str());
 
     let content = typo::regular(subtitles)
-        .size((*size).max(5))
+        .size(size)
         .color(*color)
         .font(font)
+        .align_x(Horizontal::Center)
         .align_y(Vertical::Center);
 
     let subtitles = container(content)
         .align_y(Vertical::Center)
-        .padding([6, 6])
+        .padding([4, 10])
         .style(move |theme| {
             let base = theme::styles::container::transparent(theme);
+            let border = base.border.rounded(5);
 
             container::Style {
                 background: Some((*background_color).into()),
                 text_color: None,
+                border,
                 ..base
             }
         });
 
     subtitles
+}
+
+pub fn segment_container<'a, W>(content: W) -> iced::widget::Container<'a, W, Theme> {
+    use iced::Length;
+    use iced::widget::container;
+
+    container(content)
+        .padding([1, 1])
+        .clip(true)
+        .height(Length::Shrink)
+        .style(|theme: &Theme| {
+            let base = theme::container::transparent(theme);
+            let color = theme.schema().neutral.base.color;
+
+            container::Style {
+                border: base.border.width(1.25).color(color).rounded(4),
+                ..base
+            }
+        })
+}
+
+pub fn search_input<'a, Message: 'a + Clone>(
+    query: &'a str,
+    size: f32,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_clear: impl Optional<Message>,
+    placeholder: impl Optional<&'a str>,
+    width: impl Into<iced::Length>,
+    id: impl Optional<iced::widget::Id>,
+) -> impl Widget<Message> + 'a {
+    use iced::widget::{button, row, space, stack, text_input};
+    use iced::{Length, alignment::Vertical};
+
+    let on_clear = on_clear.option().map(|on_clear| {
+        button(icons::icon(icons::CANCEL).size(size))
+            .padding(0)
+            .on_press(on_clear)
+            .style(theme::button::text)
+    });
+
+    let has_clear = on_clear.is_some();
+
+    let v_padding = 5.0;
+    let h_padding = 5.0;
+    let padding = iced::padding::vertical(v_padding)
+        .left(h_padding + (size * 1.5))
+        .right(if has_clear {
+            (size * 1.25) + h_padding
+        } else {
+            h_padding
+        });
+
+    let placeholder = placeholder.option().unwrap_or("Search...");
+    let input = text_input(placeholder, query)
+        .on_input(on_input)
+        .width(width)
+        .size(size)
+        .font(typo::medium_font())
+        .padding(padding);
+
+    let input = match id.option() {
+        Some(id) => input.id(id),
+        None => input,
+    };
+
+    let search = icons::icon(icons::SEARCH).size(size);
+
+    let icons = row!(search, space::horizontal(), on_clear)
+        .height(Length::Fill)
+        .padding([v_padding, h_padding])
+        .align_y(Vertical::Center);
+
+    stack![input, icons]
+}
+
+pub mod scrollable {
+    use crate::Theme;
+    pub use iced::widget::scrollable::*;
+
+    pub fn scrollable<'a, Message, W>(
+        content: W,
+    ) -> iced::widget::Scrollable<'a, Message, W, Theme> {
+        iced::widget::scrollable(content)
+            .auto_scroll(true)
+            .direction(iced::widget::scrollable::Direction::Vertical(scrollbar()))
+    }
+
+    pub fn scrollbar() -> iced::widget::scrollable::Scrollbar {
+        iced::widget::scrollable::Scrollbar::new()
+            .width(5)
+            .scroller_width(5)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Scroll {
+    pub id: iced::widget::Id,
+    pub offset: iced::widget::operation::scrollable::AbsoluteOffset,
+}
+
+impl Scroll {
+    pub fn new() -> Self {
+        Self {
+            id: iced::widget::Id::unique(),
+            offset: iced::widget::operation::scrollable::AbsoluteOffset::default(),
+        }
+    }
+
+    pub fn scroll_to(&self) -> iced::Task<crate::app::Message> {
+        scroll_to(self.id.clone(), self.offset)
+    }
+}
+
+impl Default for Scroll {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 fn _convert_color_str(input: &str) -> Option<u32> {
@@ -262,27 +513,6 @@ pub fn rand_u32() -> u32 {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .subsec_millis()
-}
-
-#[derive(Debug, Clone)]
-pub struct Scroll {
-    pub id: iced::widget::Id,
-    pub offset: iced::widget::operation::scrollable::AbsoluteOffset,
-}
-
-impl Scroll {
-    pub fn new() -> Self {
-        Self {
-            id: iced::widget::Id::unique(),
-            offset: iced::widget::operation::scrollable::AbsoluteOffset::default(),
-        }
-    }
-}
-
-impl Default for Scroll {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 #[derive(Debug)]

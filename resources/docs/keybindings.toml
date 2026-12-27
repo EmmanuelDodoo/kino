@@ -1,15 +1,15 @@
 [general]
 defaults = false
 
-[[general.actions.SearchToggle]]
-key = "Space"
+[[general.actions.Back]]
+key = "Enter"
+modifiers = "Ctrl"
 
 [[general.actions.LayoutToggle]]
 key = "l"
 
-[[general.actions.Back]]
-key = "Enter"
-modifiers = "Ctrl"
+[[general.actions.SearchToggle]]
+key = "Space"
 
 [player]
 defaults = false

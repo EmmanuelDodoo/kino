@@ -477,12 +477,14 @@ impl Collection {
     }
 }
 
+variants! {
 #[derive(Debug, Default, Clone, Copy, PartialEq, PartialOrd, Ord, Eq, Hash)]
 pub enum CollectionView {
-    Pinned = 0,
+    Pinned,
     #[default]
-    Shown = 1,
-    Hidden = 2,
+    Shown,
+    Hidden,
+}
 }
 
 impl CollectionView {
@@ -525,34 +527,101 @@ impl std::fmt::Display for CollectionView {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub enum Sort {
+pub enum SortKind {
     #[default]
     Name,
     View,
     Added,
 }
 
-impl Sort {
-    pub fn query(&self) -> &str {
+impl SortKind {
+    pub const VISIBLE: &[Self] = &[Self::Name, Self::Added];
+
+    pub fn label(&self) -> String {
         match self {
-            Self::Name => "name",
-            Self::View => "view",
-            Self::Added => "created_at",
+            Self::Name => "Name",
+            Self::View => "View",
+            Self::Added => "Created",
+        }
+        .to_owned()
+    }
+
+    pub fn desc(&self, asc: bool) -> String {
+        match self {
+            Self::Name => {
+                if asc {
+                    "A-Z"
+                } else {
+                    "Z-A"
+                }
+            }
+            Self::View => {
+                if asc {
+                    "hidden first"
+                } else {
+                    "shown first"
+                }
+            }
+            Self::Added => {
+                if asc {
+                    "oldest first"
+                } else {
+                    "newest first"
+                }
+            }
+        }
+        .to_owned()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sort {
+    pub kind: SortKind,
+    pub asc: bool,
+}
+
+impl Default for Sort {
+    fn default() -> Self {
+        Sort {
+            kind: SortKind::default(),
+            asc: true,
         }
     }
 }
 
-impl std::fmt::Display for Sort {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Self::Added => "Added",
-                Self::View => "Visibility",
-                Self::Name => "Name",
-            }
-        )
+impl Sort {
+    pub fn query(&self) -> String {
+        let field = match self.kind {
+            SortKind::Name => "name",
+            SortKind::View => "view",
+            SortKind::Added => "created_at",
+        };
+
+        let order = if self.asc { "ASC" } else { "DESC" };
+
+        format!("{field} {order}")
+    }
+
+    pub fn name() -> Self {
+        Self {
+            kind: SortKind::Name,
+            asc: true,
+        }
+    }
+
+    pub fn view() -> Self {
+        Self {
+            kind: SortKind::View,
+            asc: true,
+        }
+    }
+
+    pub fn label(&self) -> String {
+        self.kind.label()
+    }
+
+    pub fn desc(&self) -> String {
+        self.kind.desc(self.asc)
     }
 }
 

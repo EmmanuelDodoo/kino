@@ -176,11 +176,11 @@ impl Interpolable for Radii {
 pub enum Theme {
     Autumn,
     Luxury,
+    #[default]
     Ember,
     Winter,
     Fantasy,
     Black,
-    #[default]
     Abyss,
     #[serde(
         serialize_with = "se_custom",
@@ -193,12 +193,12 @@ pub enum Theme {
 impl Theme {
     pub const DEFAULTS: &[Self] = &[
         Self::Abyss,
-        Self::Autumn,
-        Self::Black,
+        // Self::Autumn,
+        // Self::Black,
         Self::Ember,
-        Self::Fantasy,
+        // Self::Fantasy,
         Self::Luxury,
-        Self::Winter,
+        // Self::Winter,
     ];
 
     pub fn schema(&self) -> &Schema {

@@ -1,7 +1,4 @@
-use image::{
-    DynamicImage, GenericImage, ImageBuffer, ImageReader, Rgba,
-    imageops::{self, FilterType},
-};
+use image::{DynamicImage, ImageReader, imageops};
 
 use super::{Color, Image};
 use core::error::{Context, Log, Result};
@@ -11,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 const DEFAULT_POSTER_PATH: &[u8] = include_bytes!("../../resources/images/default_poster.png");
 
-fn open(path: &str) -> Result<DynamicImage> {
+pub(crate) fn open(path: &str) -> Result<DynamicImage> {
     ImageReader::open(path)
         .and_then(|reader| reader.with_guessed_format())
         .with_context(|| format!("Opening image at {path}"))
@@ -39,118 +36,6 @@ pub fn default_poster() -> Option<Image> {
         width: img.width(),
         height: img.height(),
         bytes: img.into_raw(),
-    })
-}
-
-pub fn collage(paths: impl Iterator<Item = String>, width: u32, height: u32) -> Option<Image> {
-    let imgs: Vec<DynamicImage> = paths
-        .filter_map(|path| open(&path).log_err())
-        .take(4)
-        .collect();
-
-    if imgs.is_empty() {
-        return None;
-    }
-
-    let len = imgs.len();
-    let mut canvas: ImageBuffer<Rgba<u8>, Vec<_>> = ImageBuffer::new(width, height);
-    let filter = FilterType::CatmullRom;
-
-    match len {
-        0 => return None,
-        1 => {
-            let img = imgs.first().expect("collage len");
-            let img = img.resize_to_fill(width, height, filter);
-
-            if let Err(error) = canvas.copy_from(&img, 0, 0) {
-                tracing::error!("Collection collage error: Error\n{error}");
-            };
-        }
-        2 => {
-            let first = imgs.first().expect("collage len");
-            let sec = imgs.get(1).expect("collage len");
-            let first_width = width / 2;
-
-            let first = first.resize_to_fill(first_width, height, filter);
-
-            if let Err(error) = canvas.copy_from(&first, 0, 0) {
-                tracing::error!("Collection collage error: Error\n{error}");
-            };
-
-            let sec_width = width.saturating_sub(first_width);
-            let sec = sec.resize_to_fill(sec_width, height, filter);
-
-            if let Err(error) = canvas.copy_from(&sec, first_width, 0) {
-                tracing::error!("Collection collage error: Error\n{error}");
-            };
-        }
-        3 => {
-            let first = imgs.first().expect("collage len");
-            let sec = imgs.get(1).expect("collage len");
-            let third = imgs.get(2).expect("collage len");
-
-            let first_width = width / 2;
-            let sec_height = height / 2;
-
-            let first = first.resize_to_fill(first_width, height, filter);
-
-            if let Err(error) = canvas.copy_from(&first, 0, 0) {
-                tracing::error!("Collection collage error: Error\n{error}");
-            };
-
-            let sec_width = width.saturating_sub(first_width);
-            let sec = sec.resize_to_fill(sec_width, sec_height, filter);
-
-            if let Err(error) = canvas.copy_from(&sec, first_width, 0) {
-                tracing::error!("Collection collage error: Error\n{error}");
-            };
-
-            let third_height = height.saturating_sub(sec_height);
-            let third = third.resize_to_fill(sec_width, third_height, filter);
-
-            if let Err(error) = canvas.copy_from(&third, first_width, sec_height) {
-                tracing::error!("Collection collage error: Error\n{error}");
-            };
-        }
-
-        _ => {
-            let first = imgs.first().expect("collage len");
-            let sec = imgs.get(1).expect("collage len");
-            let third = imgs.get(2).expect("collage len");
-            let fourth = imgs.get(3).expect("collage len");
-
-            let first_width = width / 2;
-            let first_height = height / 2;
-
-            let first = first.resize_to_fill(first_width, first_height, filter);
-            if let Err(error) = canvas.copy_from(&first, 0, 0) {
-                tracing::error!("Collection collage error: Error\n{error}");
-            };
-
-            let sec_width = width.saturating_sub(first_width);
-            let sec = sec.resize_to_fill(sec_width, first_height, filter);
-            if let Err(error) = canvas.copy_from(&sec, first_width, 0) {
-                tracing::error!("Collection collage error: Error\n{error}");
-            };
-
-            let third_height = height.saturating_sub(first_height);
-            let third = third.resize_to_fill(first_width, third_height, filter);
-
-            if let Err(error) = canvas.copy_from(&third, 0, first_height) {
-                tracing::error!("Collection collage error: Error\n{error}");
-            };
-
-            let fourth = fourth.resize_to_fill(sec_width, third_height, filter);
-            if let Err(error) = canvas.copy_from(&fourth, first_width, first_height) {
-                tracing::error!("Collection collage error: Error\n{error}");
-            };
-        }
-    }
-
-    Some(Image {
-        width: canvas.width(),
-        height: canvas.height(),
-        bytes: canvas.into_raw(),
     })
 }
 

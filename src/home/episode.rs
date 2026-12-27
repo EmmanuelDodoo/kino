@@ -1,19 +1,20 @@
+use super::shared::pages::*;
 use super::{HomeMessage, PageKind, Scroll, ViewMessage, shared::*};
-use crate::theme::{self, Theme};
-use crate::utils::icons::*;
+use crate::theme;
 use crate::utils::typo::*;
-use crate::utils::{empty, scroll_to};
+use crate::utils::{empty, scroll_to, scrollable};
 use crate::{Element, Widget};
 use iced::{
-    Animation, Color, ContentFit, Length, Padding, Task, task,
+    Animation, Color, ContentFit, Length, Padding, Task,
+    alignment::Vertical,
+    task,
     time::Instant,
-    widget::{self, column, container, image, image::Handle, scrollable, space, stack, text},
+    widget::{self, column, container, image, image::Handle, row, space, stack},
 };
 use registry::models::{
     Audio, CollectionId, Episode, EpisodeId, ItemId, Media, SeasonId, SimpleCollection, Subtitle,
     VideoInfo,
 };
-use std::iter::Peekable;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -86,7 +87,7 @@ impl EpisodePage {
     fn overlay<'a>(
         &self,
         episode: &'a EpisodeItem,
-        memberships: Peekable<impl Iterator<Item = &'a SimpleCollection>>,
+        memberships: &'a [SimpleCollection],
         video: Option<&'a VideoInfo>,
         audio: Option<&'a Audio>,
         subtitle: Option<&'a Subtitle>,
@@ -99,25 +100,21 @@ impl EpisodePage {
                 episode.item.rating(),
                 episode.item.release_year(),
                 episode.item.duration_short(),
+                episode.item.status,
             );
 
-            let top = {
-                let values = [
-                    (
-                        episode.item.show_name.clone(),
-                        Some(Message::Goto(PageKind::Show(episode.item.show))),
-                    ),
-                    (
-                        format!("Season {:02}", episode.item.season_number),
-                        Some(Message::Goto(PageKind::Season(episode.item.season))),
-                    ),
-                    (format!("Episode {:02}", episode.item.number), None),
-                ];
+            let top = page_breadcrumb([
+                (
+                    episode.item.show_name.clone(),
+                    Message::Goto(PageKind::Show(episode.item.show)),
+                ),
+                (
+                    format!("Season {}", episode.item.season_number),
+                    Message::Goto(PageKind::Season(episode.item.season)),
+                ),
+            ]);
 
-                page_tags(values)
-            };
-
-            page_title(top, episode.item.name(), details, episode.item.status)
+            page_title(top, episode.item.name(), details)
         };
 
         let header = page_header(
@@ -126,22 +123,24 @@ impl EpisodePage {
             Message::AddCollection,
             Message::Edit,
             None,
+            episode.item.in_progress(),
         );
 
         let overview = page_overview(episode.item.synopsis());
 
         let info = page_video(video, audio, subtitle);
 
-        let collections = page_collections(memberships, Message::GotoCollection);
-
         let data = page_data(
             episode.item.added_humaized(),
             episode.item.watch_count(),
-            episode.item.progress(),
             episode.item.recent_humanized(),
             episode.item.comments(),
-            Some(("Duration", episode.item.duration_short(), CLOCK)),
         );
+
+        let data = row!(info, data, space::horizontal())
+            .spacing(16)
+            .align_y(Vertical::Center)
+            .wrap();
 
         let nav = page_nav(
             (episode.item.number > 1).then_some(Message::Sibbling(
@@ -151,7 +150,9 @@ impl EpisodePage {
             Message::Sibbling(episode.item.season, episode.item.number + 1),
         );
 
-        let content = column!(header, overview, info, collections, data, nav)
+        let collections = page_collections(memberships, Message::GotoCollection);
+
+        let content = column!(header, overview, collections, data, nav)
             .spacing(40)
             .padding(Padding::ZERO.top(20).right(30.0));
 
@@ -163,7 +164,7 @@ impl EpisodePage {
     pub fn view<'a>(
         &self,
         episode: &'a EpisodeItem,
-        memberships: Peekable<impl Iterator<Item = &'a SimpleCollection>>,
+        memberships: &'a [SimpleCollection],
         video: Option<&'a VideoInfo>,
         audio: Option<&'a Audio>,
         subtitle: Option<&'a Subtitle>,
@@ -173,15 +174,26 @@ impl EpisodePage {
 
         let overlay = column!(top, overlay);
 
-        let content = episode.backdrop(Length::Fill, Length::FillPortion(3));
+        let content = column!(
+            episode.backdrop(Length::Fill, Length::FillPortion(5)),
+            space::vertical().height(Length::FillPortion(2))
+        );
 
-        let content = stack![content, overlay];
+        let content = stack![
+            content,
+            page_fade(
+                std::f32::consts::FRAC_PI_2,
+                &[(0.0, 0.9), (0.35, 0.6), (0.65, 0.0)]
+            ),
+            page_fade(0.0, &[(0.0, 1.0), (0.3, 0.75), (0.75, 0.0)]),
+            overlay
+        ];
 
         content
     }
 
     pub fn show_tools(&self) -> bool {
-        true
+        false
     }
 
     pub fn update_scroll(&mut self) -> Task<()> {
@@ -275,6 +287,10 @@ impl EpisodeItem {
         }
     }
 
+    pub fn get_poster(&self) -> Option<image::Handle> {
+        self.poster.handle()
+    }
+
     pub fn poster<'a, Message: 'a>(
         &'a self,
         width: impl Into<Length>,
@@ -357,20 +373,9 @@ impl EpisodeItem {
 
         let on_select = move |arg: EpisodeId| Some((on_select)(arg));
 
-        let sample = self.sample_text;
-        let duration = sized_medium(self.item.duration_full(), H8).style(move |theme: &Theme| {
-            if sample.is_some() {
-                text::Style {
-                    color: sample,
-                    selection: None,
-                }
-            } else {
-                text::Style {
-                    color: Some(theme.schema().primary.strong.text),
-                    selection: None,
-                }
-            }
-        });
+        let duration = mono(self.item.duration_full())
+            .font(mono_medium_font())
+            .size(H8);
         let overlay = card_overlay(
             self.item.as_ref(),
             on_add,
@@ -398,47 +403,9 @@ impl EpisodeItem {
         card.view(now, Self::WIDTH, Self::HEIGHT, on_select, on_hover, on_show)
     }
 
-    pub fn list<'a, Message: 'a + Clone>(
-        &'a self,
-        now: Instant,
-        on_add: impl Fn(EpisodeId) -> Message + 'a,
-        on_select: impl Fn(EpisodeId) -> Message + 'a,
-        on_hover: impl Fn(EpisodeId, bool) -> Message + 'a,
-        on_show: impl Fn(EpisodeId, bool) -> Message + 'a,
-        on_play: impl Fn(EpisodeId) -> Message + 'a,
-    ) -> impl Widget<Message> + 'a {
-        let unique = empty();
-
-        let icon_inter = self.icon.interpolate(0.0, 1.0, now);
-        let list = List {
-            selected: self.selected,
-            poster: &self.poster,
-            item: self.item.id,
-            title: list_title(self.item.name(), self.hovered),
-            ratings: Some(ratings(self.item.rating(), true)),
-            synopsis: Some(synopsis(self.item.synopsis())),
-            bottom: Some(list_bottom(
-                self.item.id,
-                self.item.status,
-                self.item.progress(),
-                self.item.duration_full(),
-                unique,
-                on_add,
-            )),
-            overlay: Some(list_overlay(
-                self.sample_color,
-                self.sample_text,
-                icon_inter,
-            )),
-        };
-
-        list.view(now, on_select, on_hover, on_show, on_play)
-    }
-
     pub fn compact<'a, Message: 'a + Clone>(
         &'a self,
         now: Instant,
-        on_add: impl Fn(EpisodeId) -> Message + 'a,
         on_select: impl Fn(EpisodeId) -> Message + 'a,
         on_hover: impl Fn(EpisodeId, bool) -> Message + 'a,
         on_show: impl Fn(EpisodeId, bool) -> Message + 'a,
@@ -452,18 +419,15 @@ impl EpisodeItem {
             item: id,
             title: compact_title(self.item.name(), self.hovered),
             ratings: ratings(self.item.rating(), false),
-            progress: Some(compact_progress(self.item.status, self.item.progress())),
-            duration: Some(compact_duration(self.item.duration_short())),
+            progress: Some(compact_progress(
+                self.item.status,
+                self.item.progress(),
+                self.item.in_progress(),
+            )),
+            duration: Some(compact_duration(self.item.duration_full())),
             recent: Some(compact_recent(self.item.recent_short())),
         };
 
-        compact.view(
-            now,
-            on_hover,
-            on_show,
-            (on_add)(id),
-            (on_select)(id),
-            (on_play)(id),
-        )
+        compact.view(now, on_hover, on_show, (on_select)(id), (on_play)(id))
     }
 }

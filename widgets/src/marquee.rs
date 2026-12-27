@@ -56,7 +56,7 @@ where
     /// Create a new fragment of [`Marquee`] with the given contents.
     pub fn new(fragment: impl text::IntoFragment<'a>) -> Self {
         let format = Format {
-            ellipsis: text::Ellipsis::None,
+            ellipsis: text::Ellipsis::End,
             wrapping: text::Wrapping::None,
             ..Default::default()
         };
@@ -177,6 +177,13 @@ where
         self
     }
 
+    /// Sets the [`text::Ellipsis`] strategy of the [`Marquee`].
+    pub fn ellipsis(mut self, ellipsis: text::Ellipsis) -> Self {
+        self.rtl = matches!(ellipsis, text::Ellipsis::Start);
+        self.format.ellipsis = ellipsis;
+        self
+    }
+
     /// Sets the style of the [`Marquee`].
     #[must_use]
     pub fn style(mut self, style: impl Fn(&Theme) -> Style + 'a) -> Self
@@ -236,6 +243,7 @@ where
     P: text::Paragraph,
 {
     paragraph: text::paragraph::Plain<P>,
+    truncated: text::paragraph::Plain<P>,
     diff: f32,
     duration: Duration,
     animation: Option<Animation<f32>>,
@@ -250,6 +258,7 @@ where
     fn new() -> Self {
         Self {
             paragraph: text::paragraph::Plain::default(),
+            truncated: text::paragraph::Plain::default(),
             diff: 0.0,
             duration: Duration::ZERO,
             animation: None,
@@ -364,6 +373,16 @@ where
             )
         };
 
+        if self.format.ellipsis != text::Ellipsis::None && max_width.is_finite() {
+            layout(
+                &mut state.truncated,
+                renderer,
+                &limits,
+                &self.fragment,
+                self.format,
+            );
+        }
+
         let duration = self.duration * paragraph_size.width / max_width.max(f32::EPSILON);
         state.diff = (max_width - paragraph_size.width).min(0.0);
         state.duration = Duration::from_secs_f32(duration);
@@ -392,12 +411,28 @@ where
         let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
         let color = theme.style(&self.class).color.unwrap_or(style.text_color);
 
+        let truncated = {
+            let start = state.start(self.rtl);
+            let at_rest = state.animation.as_ref().map_or(true, |anim| {
+                (anim.interpolate_with(std::convert::identity, Instant::now()) - start).abs() < 0.5
+            });
+
+            at_rest && self.format.ellipsis != text::Ellipsis::None && state.diff < 0.0
+        };
+
         let bounds = layout.bounds();
 
-        let anchor = state.anchor(bounds, self.rtl);
-
         if let Some(clipped) = bounds.intersection(viewport) {
-            renderer.fill_paragraph(state.paragraph.raw(), anchor, color, clipped);
+            if truncated {
+                let p = &state.truncated;
+                let anchor = bounds.anchor(p.min_bounds(), p.align_x(), p.align_y());
+
+                renderer.fill_paragraph(p.raw(), anchor, color, clipped);
+            } else {
+                let anchor = state.anchor(bounds, self.rtl);
+
+                renderer.fill_paragraph(state.paragraph.raw(), anchor, color, clipped);
+            }
         }
     }
 

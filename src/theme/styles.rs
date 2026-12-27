@@ -5,8 +5,10 @@ use iced::{
     color, widget,
 };
 
-const SLATE: Color = Color::from_rgb8(144, 161, 185);
 #[allow(dead_code)]
+const WHITE: Color = Color::from_rgb8(255, 255, 255);
+const BLACK: Color = Color::from_rgb8(0, 0, 0);
+const SLATE: Color = Color::from_rgb8(144, 161, 185);
 const SLATE2: Color = Color::from_rgb8(202, 213, 226);
 
 pub mod container {
@@ -195,8 +197,15 @@ pub mod container {
     }
 
     /// A transparent [`Container`].
-    pub fn transparent<Theme>(_theme: &Theme) -> Style {
-        Style::default()
+    pub fn transparent(theme: &Theme) -> Style {
+        let schema = theme.schema();
+
+        Style {
+            text_color: None,
+            background: None,
+            border: border::rounded(schema.radii.boxes),
+            ..Default::default()
+        }
     }
 
     /// A [`Container`] with the given [`Background`].
@@ -244,6 +253,17 @@ pub mod container {
             ..Style::default()
         }
     }
+
+    pub fn text_slate(theme: &Theme) -> Style {
+        let schema = theme.schema();
+
+        Style {
+            text_color: Some(SLATE2),
+            background: Some(Background::Color(BLACK)),
+            border: border::rounded(schema.radii.boxes),
+            ..Default::default()
+        }
+    }
 }
 
 pub mod text {
@@ -281,9 +301,26 @@ pub mod text {
         }
     }
 
+    pub fn slate(_theme: &Theme) -> Style {
+        Style {
+            color: Some(SLATE2),
+            selection: None,
+        }
+    }
+
     /// Text with the default base color.
     pub fn base(theme: &Theme) -> Style {
         style(theme.schema().background.base)
+    }
+
+    pub fn bw(theme: &Theme) -> Style {
+        let schema = theme.schema();
+        let color = schema.background.weak.text.scale_alpha(0.5);
+
+        Style {
+            color: Some(color),
+            selection: None,
+        }
     }
 
     /// Text with the primary color.
@@ -309,9 +346,22 @@ pub mod text {
         style(theme.schema().accent.base)
     }
 
+    /// Text with the accent color.
+    pub fn ans(theme: &Theme) -> Style {
+        style(theme.schema().accent.base)
+    }
+
     /// Text with the neutral color.
     pub fn neutral(theme: &Theme) -> Style {
         style(theme.schema().neutral.base)
+    }
+
+    pub fn ns(theme: &Theme) -> Style {
+        style(theme.schema().neutral.strong)
+    }
+
+    pub fn nw(theme: &Theme) -> Style {
+        style(theme.schema().neutral.weak)
     }
 
     /// Text with the info color.
@@ -322,6 +372,14 @@ pub mod text {
     /// Text with the success color.
     pub fn success(theme: &Theme) -> Style {
         style(theme.schema().success.base)
+    }
+
+    pub fn suw(theme: &Theme) -> Style {
+        style(theme.schema().success.weak)
+    }
+
+    pub fn sus(theme: &Theme) -> Style {
+        style(theme.schema().success.strong)
     }
 
     /// Text with the warning color.
@@ -426,6 +484,14 @@ pub mod button {
         text_base(theme, theme.schema().danger.base.color, status)
     }
 
+    pub fn text_danger_out(theme: &Theme, status: Status) -> Style {
+        text_base_out(theme, theme.schema().danger.weak.color, status)
+    }
+
+    pub fn text_primary_out(theme: &Theme, status: Status) -> Style {
+        text_base_out(theme, theme.schema().primary.base.color, status)
+    }
+
     pub fn text_primary(theme: &Theme, status: Status) -> Style {
         text_base(theme, theme.schema().primary.base.color, status)
     }
@@ -494,6 +560,32 @@ pub mod button {
             },
             Status::Hovered => Style {
                 background: Some(Background::Color(light)),
+                ..base
+            },
+            Status::Disabled => disabled(base),
+        }
+    }
+
+    pub fn subtle_3(theme: &Theme, status: Status) -> Style {
+        let schema = theme.schema();
+        let pair = schema.background.weak;
+
+        let light = iced::theme::palette::lighten(pair.color, 0.025);
+
+        let base = Style {
+            background: Some(Background::Color(light)),
+            text_color: pair.text,
+            ..base(theme)
+        };
+
+        match status {
+            Status::Active => base,
+            Status::Pressed => Style {
+                background: Some(Background::Color(light)),
+                ..base
+            },
+            Status::Hovered => Style {
+                background: Some(Background::Color(schema.background.weak.color)),
                 ..base
             },
             Status::Disabled => disabled(base),
@@ -577,6 +669,62 @@ pub mod button {
         }
     }
 
+    pub fn text_primary_2(theme: &Theme, status: Status) -> Style {
+        let schema = theme.schema();
+        let pair = Pair {
+            color: schema.primary.weak.color.scale_alpha(0.2),
+            text: schema.primary.strong.color,
+        };
+
+        let base = Style {
+            background: Some(Background::Color(pair.color)),
+            text_color: pair.text,
+            ..base(theme)
+        };
+
+        match status {
+            Status::Active => base,
+            Status::Pressed => Style {
+                background: Some(Background::Color(schema.neutral.base.color)),
+                ..base
+            },
+            Status::Hovered => Style {
+                background: Some(schema.background.weak.color.into()),
+                // background: Some(schema.primary.weak.color.scale_alpha(0.75).into()),
+                // text_color: schema.primary.weak.text,
+                ..base
+            },
+            Status::Disabled => disabled(base),
+        }
+    }
+
+    pub fn text_danger_2(theme: &Theme, status: Status) -> Style {
+        let schema = theme.schema();
+        let pair = Pair {
+            color: schema.danger.weak.color.scale_alpha(0.2),
+            text: schema.danger.strong.color,
+        };
+
+        let base = Style {
+            background: Some(Background::Color(pair.color)),
+            text_color: pair.text,
+            ..base(theme)
+        };
+
+        match status {
+            Status::Active => base,
+            Status::Pressed => Style {
+                background: Some(Background::Color(schema.neutral.base.color)),
+                ..base
+            },
+            Status::Hovered => Style {
+                background: Some(schema.background.strong.color.into()),
+                ..base
+            },
+            Status::Disabled => disabled(base),
+        }
+    }
+
     fn styled(theme: &Theme, palette: Palette, status: Status) -> Style {
         let schema = theme.schema();
         let triplet = palette.triplet(schema);
@@ -600,7 +748,7 @@ pub mod button {
             background: style
                 .background
                 .map(|background| background.scale_alpha(0.5)),
-            text_color: style.text_color.scale_alpha(0.8),
+            text_color: style.text_color.scale_alpha(0.5),
             ..style
         }
     }
@@ -622,6 +770,25 @@ pub mod button {
             Status::Active | Status::Pressed => base,
             Status::Hovered => Style {
                 text_color: color.scale_alpha(0.8),
+                ..base
+            },
+            Status::Disabled => disabled(base),
+        }
+    }
+
+    fn text_base_out(theme: &Theme, color: Color, status: Status) -> Style {
+        let base = base(theme);
+        let base = Style {
+            text_color: color,
+            border: base.border.color(color).width(0.5),
+            ..base
+        };
+
+        match status {
+            Status::Active | Status::Pressed => base,
+            Status::Hovered => Style {
+                text_color: color.scale_alpha(0.8),
+                border: base.border.color(color.scale_alpha(0.8)),
                 ..base
             },
             Status::Disabled => disabled(base),
@@ -781,19 +948,34 @@ pub mod text_input {
         }
     }
 
+    pub fn required_secondary(invalid: bool) -> impl Fn(&Theme, Status) -> Style {
+        move |theme: &Theme, status| {
+            let danger = theme.schema().danger.strong.color;
+            let default = secondary(theme, status);
+            let border = if invalid && matches!(status, text_input::Status::Focused { .. }) {
+                default.border.color(danger)
+            } else {
+                default.border
+            };
+
+            text_input::Style { border, ..default }
+        }
+    }
+
     /// The default style of a [`TextInput`].
     pub fn default(theme: &Theme, status: Status) -> Style {
         let schema = theme.schema();
 
+        let main = schema.background.base;
         let active = Style {
-            background: Background::Color(schema.background.base.color),
+            background: Background::Color(main.color),
             border: Border {
                 radius: schema.radii.fields.into(),
                 width: 1.0,
-                color: schema.accent.base.color,
+                color: schema.neutral.base.color,
             },
             placeholder: schema.neutral.weak.color,
-            value: schema.background.base.text,
+            value: main.text,
             selection: schema.primary.weak.color.scale_alpha(0.5),
         };
 
@@ -801,7 +983,7 @@ pub mod text_input {
             Status::Active => active,
             Status::Hovered => Style {
                 border: Border {
-                    color: schema.background.base.text,
+                    color: main.text,
                     ..active.border
                 },
                 ..active
@@ -817,6 +999,46 @@ pub mod text_input {
                 background: Background::Color(schema.background.weak.color),
                 value: schema.neutral.weak.text.scale_alpha(0.8),
                 placeholder: schema.neutral.weak.color.scale_alpha(0.8),
+                ..active
+            },
+        }
+    }
+
+    pub fn secondary(theme: &Theme, status: Status) -> Style {
+        let schema = theme.schema();
+
+        let active = Style {
+            background: Background::Color(schema.background.weak.color),
+            border: Border {
+                radius: schema.radii.fields.into(),
+                width: 1.0,
+                color: schema.neutral.base.color,
+            },
+            placeholder: schema.neutral.weak.color,
+            value: schema.background.weak.text,
+            selection: schema.primary.weak.color.scale_alpha(0.5),
+        };
+
+        match status {
+            Status::Active => active,
+            Status::Hovered => Style {
+                border: Border {
+                    color: schema.background.weak.text,
+                    ..active.border
+                },
+                ..active
+            },
+            Status::Focused { .. } => Style {
+                border: Border {
+                    color: schema.primary.strong.color,
+                    ..active.border
+                },
+                ..active
+            },
+            Status::Disabled => Style {
+                background: Background::Color(schema.background.base.color),
+                value: schema.secondary.weak.text.scale_alpha(0.8),
+                placeholder: schema.secondary.weak.color.scale_alpha(0.8),
                 ..active
             },
         }
@@ -1170,6 +1392,44 @@ pub mod pick_list {
             },
         }
     }
+
+    pub fn secondary(theme: &Theme, status: Status) -> Style {
+        let schema = theme.schema();
+
+        let active = Style {
+            text_color: schema.background.base.text,
+            background: schema.background.base.color.into(),
+            placeholder_color: schema.secondary.weak.color,
+            handle_color: schema.background.base.text,
+            border: Border {
+                radius: schema.radii.selectors.into(),
+                width: 0.0,
+                color: schema.background.strong.color,
+            },
+        };
+
+        match status {
+            Status::Active => active,
+            Status::Hovered | Status::Opened { .. } => Style {
+                border: Border {
+                    color: schema.primary.strong.color,
+                    width: 1.0,
+                    ..active.border
+                },
+                ..active
+            },
+            Status::Disabled => Style {
+                text_color: schema.neutral.weak.text.scale_alpha(0.8),
+                background: Background::Color(schema.neutral.weak.color),
+                placeholder_color: schema.neutral.strong.text.scale_alpha(0.8),
+                handle_color: schema.neutral.strong.text.scale_alpha(0.8),
+                border: Border {
+                    color: schema.background.weak.color,
+                    ..active.border
+                },
+            },
+        }
+    }
 }
 
 pub mod progress_bar {
@@ -1401,6 +1661,17 @@ pub mod slider {
         )
     }
 
+    pub fn primary_2(theme: &Theme, status: Status) -> Style {
+        let schema = theme.schema();
+
+        styled(
+            schema.primary,
+            schema.background.weak.color,
+            schema.radii,
+            status,
+        )
+    }
+
     fn styled(
         base: Triplet,
         background: impl Into<Background>,
@@ -1426,7 +1697,7 @@ pub mod slider {
             handle: Handle {
                 // shape: HandleShape::Circle { radius: radii.selectors },
                 shape: HandleShape::Rectangle {
-                    width: 12,
+                    width: 10,
                     border_radius: radii.selectors.into(),
                 },
                 background: color.into(),
@@ -1462,7 +1733,7 @@ pub mod text_editor {
             border: Border {
                 radius: schema.radii.fields.into(),
                 width: 1.0,
-                color: schema.accent.base.color,
+                color: schema.neutral.base.color,
             },
             placeholder: schema.neutral.weak.color,
             value: schema.background.base.text,
@@ -1489,6 +1760,46 @@ pub mod text_editor {
                 background: Background::Color(schema.background.weak.color),
                 value: schema.neutral.weak.text.scale_alpha(0.8),
                 placeholder: schema.neutral.weak.color.scale_alpha(0.8),
+                ..active
+            },
+        }
+    }
+
+    pub fn secondary(theme: &Theme, status: Status) -> Style {
+        let schema = theme.schema();
+
+        let active = Style {
+            background: Background::Color(schema.background.weak.color),
+            border: Border {
+                radius: schema.radii.fields.into(),
+                width: 1.0,
+                color: schema.neutral.base.color,
+            },
+            placeholder: schema.secondary.weak.color,
+            value: schema.background.weak.text,
+            selection: schema.primary.weak.color.scale_alpha(0.5),
+        };
+
+        match status {
+            Status::Active => active,
+            Status::Hovered => Style {
+                border: Border {
+                    color: schema.background.weak.text,
+                    ..active.border
+                },
+                ..active
+            },
+            Status::Focused { .. } => Style {
+                border: Border {
+                    color: schema.primary.strong.color,
+                    ..active.border
+                },
+                ..active
+            },
+            Status::Disabled => Style {
+                background: Background::Color(schema.background.base.color),
+                value: schema.secondary.weak.text.scale_alpha(0.8),
+                placeholder: schema.secondary.weak.color.scale_alpha(0.8),
                 ..active
             },
         }
@@ -1545,7 +1856,6 @@ pub mod toggler {
         let base = palette.triplet(schema);
         let background = schema.background;
 
-        // fn styled(base: Triplet, background: Triplet, radii: Radii, status: Status) -> Style {
         let bg = match status {
             Status::Active { is_toggled } | Status::Hovered { is_toggled } => {
                 if is_toggled {
@@ -1562,13 +1872,13 @@ pub mod toggler {
                 if is_toggled {
                     base.base.text
                 } else {
-                    background.weak.color
+                    background.base.text.scale_alpha(0.75)
                 }
             }
             Status::Hovered { is_toggled } => {
                 if is_toggled {
                     Color {
-                        a: 0.5,
+                        a: 0.75,
                         ..base.base.text
                     }
                 } else {
@@ -1578,17 +1888,7 @@ pub mod toggler {
             Status::Disabled { .. } => background.base.color.scale_alpha(0.5),
         };
 
-        Style {
-            background: bg.into(),
-            foreground: foreground.into(),
-            foreground_border_width: 0.0,
-            foreground_border_color: Color::TRANSPARENT,
-            background_border_width: 0.0,
-            background_border_color: Color::TRANSPARENT,
-            text_color: None,
-            border_radius: Some(schema.radii.selectors.into()),
-            padding_ratio: 0.1,
-        }
+        default_style(bg, foreground, &schema.radii)
     }
 
     fn styled(theme: &Theme, palette: Palette, status: Status) -> Style {
@@ -1597,16 +1897,15 @@ pub mod toggler {
         let base = palette.triplet(schema);
         let background = schema.background;
 
-        // fn styled(base: Triplet, background: Triplet, radii: Radii, status: Status) -> Style {
         let bg = match status {
             Status::Active { is_toggled } | Status::Hovered { is_toggled } => {
                 if is_toggled {
                     base.base.color
                 } else {
-                    background.weak.color
+                    background.strong.color
                 }
             }
-            Status::Disabled { .. } => background.strong.color,
+            Status::Disabled { .. } => background.weak.color,
         };
 
         let foreground = match status {
@@ -1614,32 +1913,40 @@ pub mod toggler {
                 if is_toggled {
                     base.base.text
                 } else {
-                    background.base.color
+                    background.strong.text.scale_alpha(0.75)
                 }
             }
             Status::Hovered { is_toggled } => {
                 if is_toggled {
                     Color {
-                        a: 0.5,
+                        a: 0.75,
                         ..base.base.text
                     }
                 } else {
-                    background.strong.color
+                    background.weak.color
                 }
             }
             Status::Disabled { .. } => background.base.color.scale_alpha(0.5),
         };
 
+        default_style(bg, foreground, &schema.radii)
+    }
+
+    fn default_style(
+        background: impl Into<Background>,
+        foreground: impl Into<Background>,
+        radii: &Radii,
+    ) -> Style {
         Style {
-            background: bg.into(),
+            background: background.into(),
             foreground: foreground.into(),
             foreground_border_width: 0.0,
             foreground_border_color: Color::TRANSPARENT,
             background_border_width: 0.0,
             background_border_color: Color::TRANSPARENT,
             text_color: None,
-            border_radius: Some(schema.radii.selectors.into()),
-            padding_ratio: 0.1,
+            border_radius: Some(radii.selectors.into()),
+            padding_ratio: 0.115,
         }
     }
 }
@@ -1662,7 +1969,7 @@ pub mod modal {
 
     pub fn default(_theme: &Theme) -> Style {
         Style {
-            blur: Background::Color(Color::BLACK.scale_alpha(0.5)),
+            blur: Background::Color(Color::BLACK.scale_alpha(0.25)),
         }
     }
 }
@@ -1789,6 +2096,43 @@ pub mod throbber {
                 track_color: schema.primary.base.color.scale_alpha(0.3),
                 bar_color: schema.primary.base.color,
             }
+        }
+    }
+}
+
+pub mod chip {
+    use super::*;
+    use widgets::chip::*;
+
+    impl Catalog for Theme {
+        type Class<'a> = StyleFn<'a, Self>;
+
+        fn default<'a>() -> Self::Class<'a> {
+            Box::new(default)
+        }
+
+        fn style(&self, class: &Self::Class<'_>, status: Status) -> Style {
+            class(self, status)
+        }
+    }
+
+    pub fn default(theme: &Theme, status: Status) -> Style {
+        let schema = theme.schema();
+
+        let border = Border {
+            color: match status {
+                Status::Active => schema.background.weak.color,
+                Status::Hovered => schema.primary.base.color,
+            },
+            width: 1.75,
+            radius: schema.radii.fields.into(),
+        };
+
+        Style {
+            background: Some(schema.background.strong.color.into()),
+            border,
+            shadow: Shadow::default(),
+            text_color: None,
         }
     }
 }

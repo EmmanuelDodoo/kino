@@ -1,20 +1,19 @@
+use super::shared::pages::*;
 use super::{HomeMessage, PageKind, Scroll, ViewMessage, shared::*};
-use crate::theme::{self, Theme};
-use crate::utils::icons::*;
+use crate::theme;
 use crate::utils::typo::*;
-use crate::utils::{empty, scroll_to};
+use crate::utils::{empty, scroll_to, scrollable};
 use crate::{Element, Widget};
 use iced::{
     Animation, Color, ContentFit, Length, Task,
     alignment::Vertical,
     task,
     time::Instant,
-    widget::{self, column, container, image, image::Handle, row, scrollable, space, stack, text},
+    widget::{self, column, container, image, image::Handle, row, space, stack},
 };
 use registry::models::{
     Audio, CollectionId, ItemId, Media, Movie, MovieId, SimpleCollection, Subtitle, VideoInfo,
 };
-use std::iter::Peekable;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -80,7 +79,7 @@ impl MoviePage {
 
     pub fn overlay<'a>(
         &self,
-        memberships: Peekable<impl Iterator<Item = &'a SimpleCollection>>,
+        memberships: &'a [SimpleCollection],
         movie: &'a MovieItem,
         video: Option<&'a VideoInfo>,
         audio: Option<&'a Audio>,
@@ -95,6 +94,7 @@ impl MoviePage {
                 movie.item.rating(),
                 movie.item.release_year(),
                 movie.item.duration_short(),
+                movie.item.status,
             );
 
             let tags = {
@@ -103,7 +103,7 @@ impl MoviePage {
                 page_tags(values)
             };
 
-            page_title(tags, movie.item.name(), details, movie.item.status)
+            page_title(tags, movie.item.name(), details)
         };
 
         let header = page_header(
@@ -112,24 +112,28 @@ impl MoviePage {
             Message::AddCollection,
             Message::Edit,
             None,
+            movie.item.in_progress(),
         );
 
         let overview = page_overview(movie.item.synopsis());
 
         let info = page_video(video, audio, subtitle);
 
-        let collections = page_collections(memberships, Message::Goto);
-
         let data = page_data(
             movie.item.added_humaized(),
             movie.item.watch_count(),
-            movie.item.progress(),
             movie.item.recent_humanized(),
             movie.item.comments(),
-            Some(("Duration", movie.item.duration_short(), CLOCK)),
         );
 
-        let content = column!(header, overview, info, collections, data).spacing(40);
+        let data = row!(info, data, space::horizontal())
+            .spacing(16)
+            .align_y(Vertical::Center)
+            .wrap();
+
+        let collections = page_collections(memberships, Message::Goto);
+
+        let content = column!(header, overview, collections, data).spacing(40);
 
         let content = page_layout(content, img, &self.scroll, Message::Scroll);
 
@@ -139,7 +143,7 @@ impl MoviePage {
     pub fn view<'a>(
         &self,
         movie: &'a MovieItem,
-        memberships: Peekable<impl Iterator<Item = &'a SimpleCollection>>,
+        memberships: &'a [SimpleCollection],
         video: Option<&'a VideoInfo>,
         audio: Option<&'a Audio>,
         subtitle: Option<&'a Subtitle>,
@@ -149,9 +153,20 @@ impl MoviePage {
 
         let overlay = column!(top, overlay);
 
-        let content = movie.backdrop(Length::Fill, Length::FillPortion(3));
+        let content = column!(
+            movie.backdrop(Length::Fill, Length::FillPortion(5)),
+            space::vertical().height(Length::FillPortion(2))
+        );
 
-        let content = stack![content, overlay];
+        let content = stack![
+            content,
+            page_fade(
+                std::f32::consts::FRAC_PI_2,
+                &[(0.0, 0.9), (0.35, 0.6), (0.65, 0.0)]
+            ),
+            page_fade(0.0, &[(0.0, 1.0), (0.3, 0.75), (0.75, 0.0)]),
+            overlay
+        ];
 
         content
     }
@@ -250,6 +265,10 @@ impl MovieItem {
         }
     }
 
+    pub fn get_poster(&self) -> Option<image::Handle> {
+        self.poster.handle()
+    }
+
     pub fn poster<'a, Message: 'a>(
         &'a self,
         width: impl Into<Length>,
@@ -331,20 +350,9 @@ impl MovieItem {
         let icon_inter = self.icon.interpolate(0.0, 1.0, now);
         let on_select = move |arg: MovieId| Some((on_select)(arg));
 
-        let sample = self.sample_text;
-        let duration = sized_medium(self.item.duration_full(), H8).style(move |theme: &Theme| {
-            if sample.is_some() {
-                text::Style {
-                    color: sample,
-                    selection: None,
-                }
-            } else {
-                text::Style {
-                    color: Some(theme.schema().primary.strong.text),
-                    selection: None,
-                }
-            }
-        });
+        let duration = mono(self.item.duration_full())
+            .font(mono_medium_font())
+            .size(H8);
         let overlay = card_overlay(
             self.item.as_ref(),
             on_add,
@@ -372,57 +380,9 @@ impl MovieItem {
         card.view(now, Self::WIDTH, Self::HEIGHT, on_select, on_hover, on_show)
     }
 
-    pub fn list<'a, Message: 'a + Clone>(
-        &'a self,
-        now: Instant,
-        on_add: impl Fn(MovieId) -> Message + 'a,
-        on_select: impl Fn(MovieId) -> Message + 'a,
-        on_hover: impl Fn(MovieId, bool) -> Message + 'a,
-        on_show: impl Fn(MovieId, bool) -> Message + 'a,
-        on_play: impl Fn(MovieId) -> Message + 'a,
-    ) -> impl Widget<Message> + 'a {
-        let unique = {
-            use iced::font::{Font, Weight};
-
-            let release = text(self.item.release_year()).size(H8).font(Font {
-                weight: Weight::Semibold,
-                ..Default::default()
-            });
-            let icon = icon(CALENDAR).size(H7);
-
-            row!(icon, release).align_y(Vertical::Center).spacing(3.0)
-        };
-
-        let icon_inter = self.icon.interpolate(0.0, 1.0, now);
-        let list = List {
-            selected: self.selected,
-            poster: &self.poster,
-            item: self.item.id,
-            title: list_title(self.item.name(), self.hovered),
-            ratings: Some(ratings(self.item.rating(), true)),
-            synopsis: Some(synopsis(self.item.synopsis())),
-            bottom: Some(list_bottom(
-                self.item.id,
-                self.item.status,
-                self.item.progress(),
-                self.item.duration_full(),
-                unique,
-                on_add,
-            )),
-            overlay: Some(list_overlay(
-                self.sample_color,
-                self.sample_text,
-                icon_inter,
-            )),
-        };
-
-        list.view(now, on_select, on_hover, on_show, on_play)
-    }
-
     pub fn compact<'a, Message: 'a + Clone>(
         &'a self,
         now: Instant,
-        on_add: impl Fn(MovieId) -> Message + 'a,
         on_select: impl Fn(MovieId) -> Message + 'a,
         on_hover: impl Fn(MovieId, bool) -> Message + 'a,
         on_show: impl Fn(MovieId, bool) -> Message + 'a,
@@ -436,18 +396,15 @@ impl MovieItem {
             item: id,
             title: compact_title(self.item.name(), self.hovered),
             ratings: ratings(self.item.rating(), false),
-            progress: Some(compact_progress(self.item.status, self.item.progress())),
-            duration: Some(compact_duration(self.item.duration_short())),
+            progress: Some(compact_progress(
+                self.item.status,
+                self.item.progress(),
+                self.item.in_progress(),
+            )),
+            duration: Some(compact_duration(self.item.duration_full())),
             recent: Some(compact_recent(self.item.recent_short())),
         };
 
-        compact.view(
-            now,
-            on_hover,
-            on_show,
-            (on_add)(id),
-            (on_select)(id),
-            (on_play)(id),
-        )
+        compact.view(now, on_hover, on_show, (on_select)(id), (on_play)(id))
     }
 }
