@@ -610,7 +610,7 @@ impl HomeAction {
         match self {
             Self::RefreshContent => Some("Reloads what's on screen"),
             Self::Refresh => Some("Also reloads the collections in the sidebar"),
-            Self::LayoutToggle => Some("Cycles through grid, list and compact"),
+            Self::LayoutToggle => Some("Cycles through grid and list"),
             Self::SelectionStart => Some("Click media to add it, in the order you want it played"),
             Self::WishNew => Some("Opens the wishlist with a new entry ready"),
             Self::SearchToggle => Some("Search for media"),
